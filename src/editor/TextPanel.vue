@@ -11,7 +11,7 @@ import { lettersAt, wear, wordsOf, type Stretch } from '../text/spans'
 import { BACKING, BASE, colourOf, DEPTH, GLOW, SHADOW, type Align, type Fill, type Letters, type TextBody, type TextStyle } from '../text/style'
 import Dialog from '../ui/Dialog.vue'
 import Icon from '../ui/Icon.vue'
-import { say, sayError } from '../ui/notice'
+import { meanwhile, opening, say, sayError } from '../ui/notice'
 import Ruler from '../ui/Ruler.vue'
 import BrushTools from './BrushTools.vue'
 import Colours from './Colours.vue'
@@ -154,7 +154,7 @@ async function fillFrom(oEvent: Event): Promise<void> {
   oInput.value = ''
   if (!oFile) return
   try {
-    const oPicture = await takePhoto(oFile, newId(), oSession.id)
+    const oPicture = await meanwhile(opening(), takePhoto(oFile, newId(), oSession.id))
     oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
     setLetters({ fill: { kind: 'picture', picture: oPicture.id, ratio: oPicture.note.w / oPicture.note.h, zoom: 100 } }, 'Rellenar con una foto')
   } catch (oError) {
@@ -263,13 +263,13 @@ function setGap(sId: string, fValue: number): void {
 </script>
 
 <template>
-  <section class="text" aria-label="Texto">
+  <section class="text" :class="{ bare: !oText }" aria-label="Texto">
     <template v-if="!oText">
       <div class="start">
         <h2>Texto</h2>
         <button type="button" class="add" @click="add(BASE)"><Icon name="plus" :size="18" />Añadir texto</button>
       </div>
-      <StyleStrip @pick="wearStyle"><p class="hint">Empieza por un estilo, o toca un texto de la foto para cambiarlo.</p></StyleStrip>
+      <StyleStrip @pick="wearStyle" />
     </template>
 
     <template v-else>
@@ -282,7 +282,7 @@ function setGap(sId: string, fValue: number): void {
         <button v-for="oWord in aWords" :key="oWord.from" type="button" :aria-pressed="isChosen(oWord)" @click="choose(oWord)">{{ oWord.text }}</button>
       </div>
 
-      <StyleStrip v-if="oDesk.textView === 'styles'" keeps @pick="wearStyle" @keep="startKeeping"><p class="hint">Cambia el aspecto y deja las palabras, el sitio y el tamaño.</p></StyleStrip>
+      <StyleStrip v-if="oDesk.textView === 'styles'" keeps @pick="wearStyle" @keep="startKeeping" />
 
       <FontGrid v-else-if="oDesk.textView === 'font'" :font="oLetters.font" @pick="(sFont, sFontName) => setLetters({ font: sFont }, `Fuente: ${sFontName}`)" />
 
@@ -340,6 +340,7 @@ function setGap(sId: string, fValue: number): void {
 
 <style scoped>
 .text { display: flex; flex-direction: column; min-height: 228px; }
+.bare { min-height: 172px; }
 .start { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 14px 0 var(--edge); }
 h2 { font-size: var(--t-body); font-weight: 700; }
 .add { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink); color: #1a1a1a; font-size: 0.9375rem; font-weight: 700; }

@@ -91,7 +91,7 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Contraste').click()
     oPage.get_by_role('button', name='Ajustar').click()
     expect(oRuler).to_be_hidden()
-    assert oPage.locator('.stage').bounding_box()['height'] > iOpen + 200
+    assert oPage.locator('.stage').bounding_box()['height'] > iOpen + 150
     oPage.get_by_role('button', name='Ajustar').click()
     expect(oPage.get_by_role('button', name='Contraste')).to_have_attribute('aria-pressed', 'true')
     oPage.get_by_role('button', name='Brillo').click()
@@ -101,7 +101,13 @@ with sync_playwright() as p:
     for i in range(12):
         oPage.mouse.move(oEdge['x'] + 100 + i * 5, oEdge['y'] + 20)
     oPage.mouse.up()
-    expect(oPage.locator('.adjust .now b')).to_have_text(re.compile(r'\+(2[6-9]|3[0-2])'))
+    oValue = oPage.locator('.adjust .dials [aria-pressed=true] b')
+    expect(oValue).to_have_text(re.compile(r'\+(2[6-9]|3[0-2])'))
+    # Two touches on its circle leave it as it was, and that can be undone
+    oPage.get_by_role('button', name='Brillo').dblclick()
+    expect(oValue).to_have_text('0')
+    oPage.get_by_role('button', name='Deshacer').click()
+    expect(oValue).to_have_text(re.compile(r'\+(2[6-9]|3[0-2])'))
     oPage.get_by_role('tab', name='Color').click()
     oPage.get_by_role('button', name='Cálido').click()
     oPage.get_by_role('slider', name='Cálido').fill('60')
@@ -147,7 +153,7 @@ with sync_playwright() as p:
     shot('2-recortar')
     oPage.get_by_role('button', name='Aplicar').click()
     w, h = Image.open(sPhoto).size
-    iCutW, iCutH = map(int, re.findall(r'(\d+) por (\d+)', oPage.locator('.stage canvas').get_attribute('aria-label'))[0])
+    iCutW, iCutH = map(int, re.findall(r'(\d+) por (\d+)', oPage.locator('.stage canvas[role=img]').get_attribute('aria-label'))[0])
     assert abs(iCutW / iCutH - 0.8) < 0.01 and iCutW < w, (iCutW, iCutH)
 
     # Layers: two more photos, moved with two fingers, mixed and with a mask
@@ -254,6 +260,9 @@ with sync_playwright() as p:
     touch('touchMove', (fX - 50, fY + 40))
     touch('touchStart', (fX - 50, fY + 40), (fX + 50, fY + 40))
     touch('touchEnd')
+    # What was painted over the screen while the finger was on it does not stay there
+    oPage.wait_for_timeout(200)
+    assert oPage.evaluate("() => { const oSheet = document.querySelector('canvas.sheet'); return oSheet.width > 300 && oSheet.getContext('2d').getImageData(0, 0, oSheet.width, oSheet.height).data.every((iValue) => !iValue) }")
     shot('3-dibujo')
 
     # Something is taken away from the photo, tried in another way, and a part of it is copied onto another

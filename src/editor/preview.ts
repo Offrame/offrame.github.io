@@ -8,17 +8,18 @@ import { aroundOf } from '../engine/export-photo'
 import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { Renderer, type Around, type Drawn } from '../engine/renderer'
-import { scanOf, SILENT, type Tone } from '../engine/tone'
+import { scanOf, SILENT } from '../engine/tone'
 import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Back, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
 import { closeFixes, openFixes, openPhoto } from '../project/photos'
-import type { Ink } from '../ink/ink'
+import { boundsOf, grownIn, type Ink, type RubInk } from '../ink/ink'
 import { sizeFor } from '../engine/sheets'
 import { paintMark } from '../ink/paint'
 import { paintSticker, type Dress } from '../sticker/sticker'
 import { areReady, openFonts } from '../text/fonts'
 import { paintText } from '../text/paint'
 import type { TextBody } from '../text/style'
+import { dotsUnder, LiveSheet, Patches, unitsUnder, type Grid } from './live'
 import { paletteOf } from './palette'
 import { viewOf, type Camera, type Size } from './view'
 
@@ -94,7 +95,7 @@ export interface LiveInk {
   /** Above which layer. Without one, above all of them. */
   above?: string
   /** From the units of the drawing to those of the stage. */
-  into: [number, number, number, number, number, number]
+  into: Grid
   opacity: number
   blend: Layer['blend']
 }
@@ -111,6 +112,8 @@ interface Piece {
   cut: HTMLCanvasElement
   thumb: string
 }
+/** From the units of a drawing to the dots of its sheet. */
+const gridOn = ({ scale: fScale, region: { x, y } }: InkCopy): Grid => [fScale, 0, 0, fScale, -x * fScale, -y * fScale]
 const TEXT_SIDE = 4096
 const FILL_SIDE = 1600
 
@@ -141,11 +144,12 @@ export class Preview {
   private mInks = new Map<string, InkCopy>()
   private mStickers = new Map<string, StickerCopy>()
   private mPieces = new Map<string, Promise<Piece> | Piece>()
-  private oLive: (Omit<LiveInk, 'mark' | 'into'> & { tone?: Tone }) | null = null
+  private oPatches: Patches
+  private oLive: LiveSheet
+  /** What is being rubbed out, and how much of it has been done. */
+  private oRub: { layer: DrawLayer; mark: RubInk; shown: number } | null = null
   /** The photo in hand as a sheet, for copying parts of it while the finger goes by. */
   private oBench: { face: string; sheet: HTMLCanvasElement } | null = null
-  private oLiveSheet = document.createElement('canvas')
-  private oLiveTexture: WebGLTexture | undefined
   private iFrame = 0
   private iStill = 0
   private iRound = 0
@@ -153,8 +157,16 @@ export class Preview {
   /** While the crop is being decided, what is shown is not the document but a rehearsal of it. */
   rehearsing = false
 
-  constructor(private oCanvas: HTMLCanvasElement, private aStage: [number, number, number], private tell: { missing: (sWhy: string) => void; lost: () => void; ready: () => void }, private bWide = false) {
+  /** `oOver` is a clear sheet over the screen, for what is being drawn. */
+  constructor(private oCanvas: HTMLCanvasElement, oOver: HTMLCanvasElement, private aStage: [number, number, number], private tell: { missing: (sWhy: string) => void; lost: () => void; ready: () => void }, private bWide = false) {
     this.oRenderer = new Renderer(oCanvas, bWide)
+    this.oPatches = new Patches(this.oRenderer, bWide)
+    const room = (): { w: number; h: number; dots: number; page: Box } => {
+      const { x, y, zoom: fZoom } = this.camera
+      const fSize = fZoom * this.fDots
+      return { w: oCanvas.width, h: oCanvas.height, dots: this.fDots, page: { x: x * this.fDots, y: y * this.fDots, w: this.doc.w * fSize, h: this.doc.h * fSize } }
+    }
+    this.oLive = new LiveSheet(oOver, this.oRenderer, this.oPatches, bWide, room, () => this.paint())
     oCanvas.addEventListener('webglcontextlost', (oEvent) => {
       oEvent.preventDefault()
       if (!this.bGone) tell.lost()
@@ -170,6 +182,7 @@ export class Preview {
   show(oDoc: Doc): void {
     if (this.rehearsing) return
     this.doc = oDoc
+    this.oRub = null
     for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo') void this.load(oLayer)
     this.dropFaces()
     for (const [sLayer, oText] of this.mTexts) {
@@ -374,10 +387,47 @@ export class Preview {
     const bFits = bExact ? Math.abs(fOff - 1) < 0.002 : fOff < 1.6 && fOff > 0.3
     if (oKept && oKept.marks === aMarks && bFits) return oKept
     const bMore = !!oKept?.marks && bFits && oKept.marks.length < aMarks.length && oKept.marks.every((oMark, i) => oMark === aMarks[i])
+    if (oKept?.marks && bFits && oKept.marks.length > aMarks.length && aMarks.every((oMark, i) => oMark === oKept.marks![i])) return this.takeInk(oKept as InkCopy & { marks: Ink[] }, aMarks)
     const oNew = bMore ? this.growInk(oKept as InkCopy & { marks: Ink[] }, aMarks, oFrame) : this.startInk(aMarks, oFrame, fScale, oKept)
-    this.oRenderer.upload(oNew.sheet, oNew.texture, true)
+    if (bMore && oNew.sheet === oKept!.sheet) {
+      // The sheet is the same one: the chip only needs to know what is new on it
+      for (const oMark of aMarks.slice(oKept!.marks!.length)) {
+        const oDots = this.dotsOf(oMark, oNew)
+        if (oDots) this.oPatches.copy(oNew.texture, oNew.sheet, oDots, true)
+      }
+    } else this.oRenderer.upload(oNew.sheet, oNew.texture, true)
     this.mInks.set(oLayer.id, oNew)
     return oNew
+  }
+  /** Where a stroke is seen on the sheet, also if what it does is rub out. */
+  private dotsOf(oMark: Ink, oCopy: InkCopy): Box | null {
+    return dotsUnder(oMark.kind === 'rub' ? grownIn(oMark, 0) : boundsOf([oMark]), gridOn(oCopy), oCopy.sheet.width, oCopy.sheet.height)
+  }
+  /** Undoing takes the last strokes away: only the places where they were are painted again. */
+  private takeInk(oCopy: InkCopy & { marks: Ink[] }, aMarks: Ink[]): InkCopy {
+    for (const oGone of oCopy.marks.slice(aMarks.length)) {
+      const oDots = this.dotsOf(oGone, oCopy)
+      if (oDots) this.paintAgain(oCopy, oDots, aMarks, true)
+    }
+    oCopy.marks = aMarks
+    return oCopy
+  }
+  /** Paints strokes on a piece of the sheet, and tells the chip. */
+  private paintAgain(oCopy: InkCopy, oDots: Box, aMarks: Ink[], bClean: boolean): void {
+    const oPen = penOf(oCopy.sheet, this.bWide)
+    oPen.save()
+    oPen.setTransform(1, 0, 0, 1, 0, 0)
+    if (bClean) oPen.clearRect(oDots.x, oDots.y, oDots.w, oDots.h)
+    oPen.beginPath()
+    oPen.rect(oDots.x, oDots.y, oDots.w, oDots.h)
+    oPen.clip()
+    const aReach = aMarks.filter((oMark) => {
+      const oOwn = this.dotsOf(oMark, oCopy)
+      return oOwn && overlap(oOwn, oDots)
+    })
+    this.paintOn(oCopy, aReach, unitsUnder(oDots, gridOn(oCopy)))
+    oPen.restore()
+    this.oPatches.copy(oCopy.texture, oCopy.sheet, oDots, true)
   }
   private startInk(aMarks: Ink[], oFrame: Box, fAsked: number, oKept?: InkCopy): InkCopy {
     const { scale: fScale } = sizeFor(fAsked * oFrame.w, oFrame.w, oFrame.h)
@@ -389,11 +439,14 @@ export class Preview {
     return oNew
   }
   private growInk({ marks: aWas, sheet: oWas, texture: oTexture, scale: fScale, region: oRegion }: InkCopy & { marks: Ink[] }, aMarks: Ink[], oFrame: Box): InkCopy {
-    // In whole dots, so that what was painted is not touched
-    const iLeft = Math.max(0, Math.ceil((oRegion.x - oFrame.x) * fScale))
-    const iTop = Math.max(0, Math.ceil((oRegion.y - oFrame.y) * fScale))
-    const w = oWas.width + iLeft + Math.max(0, Math.ceil((oFrame.x + oFrame.w - oRegion.x - oRegion.w) * fScale))
-    const h = oWas.height + iTop + Math.max(0, Math.ceil((oFrame.y + oFrame.h - oRegion.y - oRegion.h) * fScale))
+    // In whole dots, so that what was painted is not touched, and with room for what comes next: whoever writes by
+    // hand goes a little further with every letter
+    const spare = (fLacks: number, iSide: number, iMost: number): number => (fLacks <= 0 ? 0 : Math.ceil(fLacks) + Math.max(0, Math.min(Math.round(iSide / 2) + 200, Math.round(iMost * 1.2 - iSide - fLacks))))
+    const [iMostWide, iMostHigh] = [this.oCanvas.width, this.oCanvas.height]
+    const iLeft = spare((oRegion.x - oFrame.x) * fScale, oWas.width, iMostWide)
+    const iTop = spare((oRegion.y - oFrame.y) * fScale, oWas.height, iMostHigh)
+    const w = oWas.width + iLeft + spare((oFrame.x + oFrame.w - oRegion.x - oRegion.w) * fScale, oWas.width + iLeft, iMostWide)
+    const h = oWas.height + iTop + spare((oFrame.y + oFrame.h - oRegion.y - oRegion.h) * fScale, oWas.height + iTop, iMostHigh)
     let oSheet = oWas
     if (w !== oWas.width || h !== oWas.height) {
       oSheet = document.createElement('canvas')
@@ -406,20 +459,28 @@ export class Preview {
     this.paintOn(oNew, aMarks.slice(aWas.length))
     return oNew
   }
-  private paintOn({ sheet: oSheet, scale: fScale, region: oRegion }: InkCopy, aMarks: Ink[]): void {
-    const oPen = penOf(oSheet, this.bWide)
-    for (const oMark of aMarks) paintMark(oPen, oMark, (oOn) => oOn.setTransform(fScale, 0, 0, fScale, -oRegion.x * fScale, -oRegion.y * fScale), this.bWide)
+  private paintOn(oCopy: InkCopy, aMarks: Ink[], oNear?: Box): void {
+    const oPen = penOf(oCopy.sheet, this.bWide)
+    for (const oMark of aMarks) paintMark(oPen, oMark, (oOn) => oOn.setTransform(...gridOn(oCopy)), this.bWide, oNear)
   }
   /** Shows a stroke that is being made, or takes it off. */
   drawLive(oLive: LiveInk | null): void {
-    this.oLive = oLive
-    if (oLive) {
-      const { oLiveSheet: oSheet } = this
-      oSheet.width = this.oCanvas.width
-      oSheet.height = this.oCanvas.height
-      paintMark(penOf(oSheet, this.bWide), oLive.mark, (oOn) => oOn.setTransform(...(oLive.into.map((fValue) => fValue * this.fDots) as LiveInk['into'])), this.bWide)
-      this.oLiveTexture = this.oRenderer.upload(oSheet, this.oLiveTexture)
+    if (!oLive) {
+      this.oLive.end()
+      return this.paintSoon()
     }
+    const { mark: oMark, above: sAbove, into: oInto, opacity: fOpacity, blend: sBlend } = oLive
+    const oTrace = { above: sAbove, into: oInto, opacity: fOpacity, blend: sBlend, points: () => (oMark.kind === 'shape' ? 0 : oMark.points.length / 2), changed: (iShown: number) => (oMark.kind === 'shape' ? boundsOf([oMark]) : grownIn(oMark, iShown)), paint: (oPen: OffscreenCanvasRenderingContext2D, base: (oOn: OffscreenCanvasRenderingContext2D) => void, oNear: Box) => paintMark(oPen, oMark, base, this.bWide, oNear) }
+    this.oLive.show(oTrace, sBlend === 'normal' && !this.original && !this.rehearsing && this.isTop(sAbove))
+  }
+  /** Whether nothing that is seen is above a layer. */
+  private isTop(sLayer?: string): boolean {
+    const aSeen = this.doc.layers.filter((oLayer) => !oLayer.hidden)
+    return !aSeen.some(({ id: sId }) => sId === sLayer) || aSeen.at(-1)?.id === sLayer
+  }
+  /** Nothing is going to be drawn for now. */
+  restLive(): void {
+    this.oLive.rest()
     this.paintSoon()
   }
   /** When it has what was last put right in it. */
@@ -446,29 +507,40 @@ export class Preview {
   }
   /** The photo, moved, where the finger has been so far. `aInto` takes a point of the photo to the stage, with its width as unit. */
   cloneLive(oLayer: PhotoLayer, oPass: Pass, oAway: { x: number; y: number }, aInto: LiveInk['into']): void {
-    if (!this.oBench) return
-    const { oLiveSheet: oSheet } = this
-    oSheet.width = this.oCanvas.width
-    oSheet.height = this.oCanvas.height
-    const oPen = penOf(oSheet, this.bWide)
-    oPen.setTransform(...(aInto.map((fValue) => fValue * this.fDots) as LiveInk['into']))
-    paintPass(oPen, oPass, 1, 1 / oLayer.ratio, false, 0)
-    oPen.globalCompositeOperation = 'source-in'
-    oPen.drawImage(this.oBench.sheet, oAway.x, oAway.y / oLayer.ratio, 1, 1 / oLayer.ratio)
-    this.oLive = { above: oLayer.id, opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer) }
-    this.oLiveTexture = this.oRenderer.upload(oSheet, this.oLiveTexture)
-    this.paintSoon()
+    const { oBench } = this
+    if (!oBench) return
+    const { ratio: fRatio } = oLayer
+    const aOnPage = (): number[] => oPass.points.map((fValue, i) => (i % 2 ? fValue / fRatio : fValue))
+    this.oLive.show({
+      above: oLayer.id, into: aInto, opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer),
+      points: () => oPass.points.length / 2,
+      changed: (iShown) => grownIn({ kind: 'rub', points: aOnPage(), size: oPass.size }, iShown),
+      paint: (oPen, base, oNear) => {
+        base(oPen)
+        paintPass(oPen, oPass, 1, 1 / fRatio, false, 0, oNear)
+        oPen.globalCompositeOperation = 'source-in'
+        oPen.drawImage(oBench.sheet, oAway.x, oAway.y / fRatio, 1, 1 / fRatio)
+      },
+    }, false)
   }
   /** Rubs out of a drawing what has just been gone over, without waiting for the end. */
-  rubLive(oLayer: DrawLayer, oMark: Ink): void {
-    const oCopy = this.inkOf(oLayer)
-    this.paintOn(oCopy, [oMark])
-    this.oRenderer.upload(oCopy.sheet, oCopy.texture, true)
+  rubLive(oLayer: DrawLayer, oMark: RubInk): void {
+    if (this.oRub?.mark !== oMark) this.oRub = { layer: oLayer, mark: oMark, shown: 0 }
     this.paintSoon()
+  }
+  private rubNow(): void {
+    const { oRub } = this
+    if (!oRub || oRub.shown === oRub.mark.points.length / 2) return
+    const oCopy = this.inkOf(oRub.layer)
+    const { sheet: oSheet } = oCopy
+    const oDots = dotsUnder(grownIn(oRub.mark, oRub.shown), gridOn(oCopy), oSheet.width, oSheet.height)
+    oRub.shown = oRub.mark.points.length / 2
+    if (oDots) this.paintAgain(oCopy, oDots, [oRub.mark], false)
   }
   /** What was being rubbed out is left as it was. */
   spoilInk(sLayer: string): void {
     const oCopy = this.mInks.get(sLayer)
+    this.oRub = null
     if (oCopy) oCopy.marks = null
     this.paintSoon()
   }
@@ -498,7 +570,7 @@ export class Preview {
       oKept.mask = oMask
       return oKept
     }
-    const oSheet = maskSheet(oMask, sheetRatio(oLayer, this.doc), MASK_SIDE)
+    const oSheet = maskSheet(oMask, sheetRatio(oLayer, this.doc), MASK_SIDE, oKept?.sheet)
     const oNew = { mask: oMask, sheet: oSheet, texture: this.oRenderer.upload(oSheet, oKept?.texture) }
     this.mMasks.set(oLayer.id, oNew)
     return oNew
@@ -506,8 +578,12 @@ export class Preview {
   /** Paints a stroke that is still being made, from the point `iFrom` on, without waiting for it to end. */
   paintLive(oLayer: Layer, oMask: Mask, oStroke: Stroke, iFrom: number): void {
     const oCopy = this.maskOf({ ...oLayer, mask: oMask })!
-    paintStroke(oCopy.sheet.getContext('2d', { alpha: false })!, oStroke, iFrom)
-    this.oRenderer.upload(oCopy.sheet, oCopy.texture)
+    const { sheet: oSheet } = oCopy
+    paintStroke(oSheet.getContext('2d', { alpha: false })!, oStroke, iFrom)
+    // In widths of the sheet both ways
+    const aPoints = oStroke.points.slice(Math.max(0, iFrom - 1) * 2).map((fValue, i) => (i % 2 ? (fValue * oSheet.height) / oSheet.width : fValue))
+    const oDots = dotsUnder(grownIn({ kind: 'rub', points: aPoints, size: oStroke.size }, 0), [oSheet.width, 0, 0, oSheet.width, 0, 0], oSheet.width, oSheet.height)
+    if (oDots) this.oPatches.copy(oCopy.texture, oSheet, oDots)
     this.paintSoon()
   }
   /** What was painted live is now the mask of the layer: there is no need to paint it again. */
@@ -572,7 +648,7 @@ export class Preview {
     }
     const aLayers = this.doc.layers.filter((oLayer) => !oLayer.hidden)
     const oLive = bDetail ? this.liveDrawn() : undefined
-    const iLive = oLive && this.oLive?.above ? aLayers.findIndex(({ id: sId }) => sId === this.oLive!.above) : -1
+    const iLive = oLive ? aLayers.findIndex(({ id: sId }) => sId === this.oLive.among?.above) : -1
     return [...this.backDrawn(), ...aLayers.flatMap((oLayer, iLayer) => [...(this.drawnOne(oLayer, bDetail)), ...(oLive && iLayer === iLive ? [oLive] : [])]), ...(oLive && iLive < 0 ? [oLive] : [])]
   }
   private drawnOne(oLayer: Layer, bDetail: boolean): Drawn[] {
@@ -580,19 +656,22 @@ export class Preview {
     return oDrawn ? [oDrawn] : []
   }
   private liveDrawn(): Drawn | undefined {
-    if (!this.oLive || !this.oLiveTexture) return undefined
-    return { texture: this.oLiveTexture, look: { box: viewOf(this.camera, this.doc, this.oStage), opacity: this.oLive.opacity, blend: this.oLive.blend, tone: this.oLive.tone ?? SILENT } }
+    const { among: oAmong, texture: oTexture } = this.oLive
+    if (!oAmong || !oTexture) return undefined
+    return { texture: oTexture, look: { box: viewOf(this.camera, this.doc, this.oStage), opacity: oAmong.opacity, blend: oAmong.blend, tone: oAmong.tone ?? SILENT } }
   }
   paint(): void {
     cancelAnimationFrame(this.iFrame)
     this.iFrame = 0
     if (this.bGone) return
+    this.rubNow()
     const oVeiled = this.doc.layers.find((oLayer) => oLayer.id === this.veil)
     this.oRenderer.draw(this.pile(true), {
       view: viewOf(this.camera, this.doc, this.oStage),
       aspect: aspectOf(this.doc),
       screen: { stage: this.aStage, square: this.rehearsing ? 0 : 8 * this.fDots, veil: oVeiled && this.veiled(oVeiled) },
     })
+    this.oLive.settled()
     clearTimeout(this.iStill)
     this.iStill = window.setTimeout(() => void this.sharpen(), STILL)
   }
@@ -635,7 +714,8 @@ export class Preview {
   }
   private async sharpen(): Promise<void> {
     const iRound = ++this.iRound
-    if (this.rehearsing) return
+    // With a finger on the glass it can wait: when it is lifted there is another frame, and this comes after it
+    if (this.rehearsing || this.oLive.busy) return
     const fAspect = aspectOf(this.doc)
     const oSight = overlap(viewOf(this.camera, this.doc, this.oStage), WHOLE)
     for (const [sLayer, oDetail] of this.mDetails) {
@@ -652,7 +732,7 @@ export class Preview {
         const oWas = this.mTexts.get(oLayer.id)
         this.textOf(oLayer, true)
         if (this.mTexts.get(oLayer.id) !== oWas) this.paintSoon()
-      } else if (oLayer.kind === 'draw' && !this.oLive) {
+      } else if (oLayer.kind === 'draw' && !this.oRub) {
         const oWas = this.mInks.get(oLayer.id)
         if (this.inkOf(oLayer, true) !== oWas) this.paintSoon()
       } else if (oLayer.kind === 'sticker') {

@@ -5,9 +5,10 @@ import { MOST_CELLS } from '../collage/grid'
 import { newId } from '../project/model'
 import { takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
-import { say, sayError } from '../ui/notice'
+import { meanwhile, opening, say, sayError } from '../ui/notice'
 
-async function bring(oSession: Session, aFiles: File[]): Promise<Ready[]> {
+const bring = (oSession: Session, aFiles: File[]): Promise<Ready[]> => meanwhile(opening(aFiles.length), take(oSession, aFiles))
+async function take(oSession: Session, aFiles: File[]): Promise<Ready[]> {
   const aReady: Ready[] = []
   for (const oFile of aFiles) {
     try {

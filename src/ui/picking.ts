@@ -1,0 +1,24 @@
+/* On an iPhone, a photo that is only in iCloud is downloaded while the screen where it was chosen is still there, and
+   the page is told nothing until it has it. Nothing can be drawn over that screen: what can be done is that, behind it
+   and from the moment it goes away, it is clear what is being waited for. */
+
+import { meanwhile } from './notice'
+
+const isPhone = (): boolean => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1)
+const isPhotos = (oTarget: EventTarget | null): boolean => oTarget instanceof HTMLInputElement && oTarget.type === 'file' && !oTarget.disabled && oTarget.accept.startsWith('image/')
+
+export function watchPicking(): void {
+  if (!isPhone()) return
+  let fnEnd: (() => void) | undefined
+  const end = (): void => {
+    fnEnd?.()
+    fnEnd = undefined
+  }
+  addEventListener('click', ({ target: oTarget }) => {
+    if (!isPhotos(oTarget)) return
+    end()
+    void meanwhile('Esperando la foto. Si está en iCloud, el iPhone la descarga antes', new Promise<void>((fnDone) => (fnEnd = fnDone)))
+  })
+  // Chosen, given up or, if the phone does not say, the next touch
+  for (const sWhat of ['change', 'cancel', 'pointerdown']) addEventListener(sWhat, end, true)
+}

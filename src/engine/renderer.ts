@@ -175,6 +175,20 @@ export class Renderer {
     }
     return oTexture
   }
+  /** A clear texture, to be filled in piece by piece. */
+  clean(iWide: number, iHigh: number, oTexture: WebGLTexture = this.blank(0, 0)): WebGLTexture {
+    const oGl = this.gl
+    this.hold(0, oTexture)
+    oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA8, iWide, iHigh, 0, oGl.RGBA, oGl.UNSIGNED_BYTE, null)
+    return oTexture
+  }
+  /** Changes a piece of what a texture holds for what there is in the corner of a picture. */
+  patch(oTexture: WebGLTexture, oPicture: HTMLCanvasElement | OffscreenCanvas, { x, y, w, h }: Box, bCopies = false): void {
+    const oGl = this.gl
+    this.hold(0, oTexture)
+    oGl.texSubImage2D(oGl.TEXTURE_2D, 0, x, y, w, h, oGl.RGBA, oGl.UNSIGNED_BYTE, oPicture)
+    if (bCopies) oGl.generateMipmap(oGl.TEXTURE_2D)
+  }
   forget(...aTextures: (WebGLTexture | undefined)[]): void {
     for (const oTexture of aTextures) if (oTexture) this.gl.deleteTexture(oTexture)
   }

@@ -26,7 +26,7 @@ import { Cutting } from '../cut/cutting'
 import { newSticker } from '../sticker/sticker'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
-import { say, sayError } from '../ui/notice'
+import { meanwhile, opening, say, sayError } from '../ui/notice'
 
 const { session: oSession } = defineProps<{ session: Session }>()
 const emit = defineEmits<{ leave: [] }>()
@@ -105,7 +105,7 @@ async function startCut(oFile: File | null): Promise<void> {
     const oSource = aLayers.find((oLayer) => oLayer.id === sGround && oLayer.kind === 'photo') ?? aLayers.find((oLayer) => oLayer.kind === 'photo')
     let sPicture = oSource?.kind === 'photo' ? oSource.picture : ''
     if (oFile) {
-      const oPicture = await takePhoto(oFile, newId(), oSession.id)
+      const oPicture = await meanwhile(opening(), takePhoto(oFile, newId(), oSession.id))
       oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
       sPicture = oPicture.id
     }
@@ -148,7 +148,7 @@ function openExport(): void {
   bExport.value = true
 }
 
-const addPhotos = (aFiles: File[]): Promise<void> => oSession.during(bringPhotos(aFiles))
+const addPhotos = (aFiles: File[]): Promise<void> => meanwhile(opening(aFiles.length), oSession.during(bringPhotos(aFiles)))
 async function bringPhotos(aFiles: File[]): Promise<void> {
   for (const oFile of aFiles) {
     try {

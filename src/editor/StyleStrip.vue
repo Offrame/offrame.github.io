@@ -63,7 +63,6 @@ async function forget(): Promise<void> {
       <button v-for="oOne in [...ownStyles, ...STYLES]" :key="oOne.id" type="button" :aria-label="`Estilo ${oOne.name}`" @click="pick(oOne.id, oOne.name, oOne.style)"><canvas ref="canvases" :data-id="oOne.id" width="1" height="1" /></button>
     </div>
     <p v-if="ownStyles.some(({ id }) => id === sChosen)" class="under"><button type="button" @click="forget">Borrar «{{ ownStyles.find(({ id }) => id === sChosen)!.name }}»</button></p>
-    <slot v-else />
   </div>
 </template>
 

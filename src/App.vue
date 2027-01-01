@@ -17,7 +17,7 @@ import MenuScreen from './screens/MenuScreen.vue'
 import PrivacyScreen from './screens/PrivacyScreen.vue'
 import ProjectsScreen from './screens/ProjectsScreen.vue'
 import TemplatesScreen from './screens/TemplatesScreen.vue'
-import { notice, say, sayError } from './ui/notice'
+import { notice, say, sayError, waited } from './ui/notice'
 
 type Screen = 'menu' | 'projects' | 'templates' | 'privacy' | 'lab' | 'editor'
 const sScreen = ref<Screen>('menu')
@@ -106,7 +106,7 @@ onMounted(() => {
   <LabScreen v-else-if="sScreen === 'lab'" @leave="go('privacy')" />
   <EditorScreen v-else-if="oSession" :key="oSession.id" class="dark" :session="oSession" @leave="leaveEditor" />
   <Transition name="notice">
-    <p v-if="notice.text" class="notice" :class="{ bad: notice.bad, low: sScreen !== 'editor' }" :role="notice.bad ? 'alert' : 'status'">{{ notice.text }}</p>
+    <p v-if="notice.text || waited" class="notice" :class="{ bad: notice.text && notice.bad, low: sScreen !== 'editor' }" :role="notice.text && notice.bad ? 'alert' : 'status'">{{ notice.text || waited }}</p>
   </Transition>
 </template>
 

@@ -2,7 +2,7 @@
    around it is worked out from its shape. */
 
 import { penOf } from '../engine/colour'
-import { distanceFrom, paintGrown, soften, type Distance } from '../engine/effects'
+import { DISTANCE_SIDE, distanceFrom, paintGrown, soften, type Distance } from '../engine/effects'
 import { follow, ontoDoc, type Box } from '../engine/recipe'
 import { borrow, giveBack, sizeFor, type Sheet } from '../engine/sheets'
 import { aspectOf, standOf, stickerLayer, type Doc, type Placed, type StickerLayer } from '../project/model'
@@ -53,12 +53,15 @@ export function paintSticker({ ratio: fRatio, dress: oDress, margin: oMargin }: 
   const fLongest = Math.max(oBox.w, oBox.h)
 
   // What it is, without anything else
-  const oBody = borrow(Math.max(1, Math.round(oBox.w)), Math.max(1, Math.round(oBox.h)), bLively)
-  const oBodyPen = penOf(oBody, bLively)
-  oBodyPen.drawImage(oPhoto, oPart.x * oPhoto.width, oPart.y * oPhoto.height, oPart.w * oPhoto.width, oPart.h * oPhoto.height, 0, 0, oBody.width, oBody.height)
-  oBodyPen.globalCompositeOperation = 'destination-in'
-  oBodyPen.drawImage(oCut, 0, 0, oBody.width, oBody.height)
-  oBodyPen.globalCompositeOperation = 'source-over'
+  const bodyAt = (fWide: number, fHigh: number): Sheet => {
+    const oSheet = borrow(Math.max(1, Math.round(fWide)), Math.max(1, Math.round(fHigh)), bLively)
+    const oOn = penOf(oSheet, bLively)
+    oOn.drawImage(oPhoto, oPart.x * oPhoto.width, oPart.y * oPhoto.height, oPart.w * oPhoto.width, oPart.h * oPhoto.height, 0, 0, oSheet.width, oSheet.height)
+    oOn.globalCompositeOperation = 'destination-in'
+    oOn.drawImage(oCut, 0, 0, oSheet.width, oSheet.height)
+    return oSheet
+  }
+  const oBody = bodyAt(oBox.w, oBox.h)
 
   // With its outline, which is part of what gives the shadow
   const oWhole = borrow(w, h, bLively)
@@ -68,7 +71,10 @@ export function paintSticker({ ratio: fRatio, dress: oDress, margin: oMargin }: 
     const fRoom = worth.width(oOutline.width)
     let oKept = mDistances.get(oCut)
     if (!oKept || oKept.room < fRoom) {
-      oKept = { room: Math.max(fRoom * 1.5, 0.06), distance: distanceFrom(oBody, Math.max(fRoom * 1.5, 0.06)) }
+      // Always at the same size, or its outline would change a little with the size at which it was first seen
+      const oShape = bodyAt((oBox.w / fLongest) * DISTANCE_SIDE, (oBox.h / fLongest) * DISTANCE_SIDE)
+      oKept = { room: Math.max(fRoom * 1.5, 0.06), distance: distanceFrom(oShape, Math.max(fRoom * 1.5, 0.06)) }
+      giveBack(oShape)
       mDistances.set(oCut, oKept)
     }
     paintGrown(oWholePen, oKept.distance, fRoom, oOutline.colour, oBox)

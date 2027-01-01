@@ -116,7 +116,7 @@ export interface Distance {
   /** Points of the small copy that the margin takes up on each side. */
   rim: number
 }
-const DISTANCE_SIDE = 720
+export const DISTANCE_SIDE = 720
 /** Exact distances, one line at a time: first down and then across. */
 export function distanceFrom(oShape: Sheet, fRoom: number): Distance {
   const fScale = Math.min(1, DISTANCE_SIDE / Math.max(oShape.width, oShape.height))

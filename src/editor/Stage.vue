@@ -15,6 +15,7 @@ import { useCells, isCovering, turnIn, type CellAct } from './cells'
 import { copyOver, takeAway } from './fixer'
 import { fillCell, filesOf } from './sharing'
 import { Preview } from './preview'
+import type { Grid } from './live'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
 
 const { original = false } = defineProps<{ original?: boolean }>()
@@ -25,6 +26,7 @@ const oPreview = usePreview()
 
 const oRoot = useTemplateRef('root')
 const oCanvas = useTemplateRef('canvas')
+const oOver = useTemplateRef('over')
 const oStage = ref<Size>({ w: 1, h: 1 })
 const oCamera = shallowRef<Camera>({ x: 0, y: 0, zoom: 1 })
 const bFitted = ref(true)
@@ -161,8 +163,7 @@ function isOn(oLayer: Placed, oSpot: Spot, fReach = 0): boolean {
 }
 // ---- Drawing -----------------------------------------------------------------------------------
 
-/** From the units of a drawing to the ones of the stage: two sides and a corner. */
-type Grid = [number, number, number, number, number, number]
+/** From the units of a drawing to the ones of the stage. */
 function gridOf(oLayer?: DrawLayer): Grid {
   const oDoc = oSession.doc.value
   const { x: fLeft, y: fTop, zoom: fZoom } = oCamera.value
@@ -354,6 +355,7 @@ function down(oEvent: PointerEvent): void {
   const oSpot = spotOf(oEvent)
   if (!mFingers.size) oTouch = { time: oEvent.timeStamp, most: 0, moved: false, at: oSpot }
   mFingers.set(oEvent.pointerId, oSpot)
+  oSession.hold(true)
   oTouch.most = Math.max(oTouch.most, mFingers.size)
   cancelAnimationFrame(iMoving)
   if (mFingers.size === 1) oAct = actOfOne(oEvent, oSpot)
@@ -497,6 +499,7 @@ function leaveStroke(): void {
 }
 function up(oEvent: PointerEvent): void {
   if (!mFingers.delete(oEvent.pointerId)) return
+  if (!mFingers.size) oSession.hold(false)
   const bCancelled = oEvent.type === 'pointercancel'
   if (oAct.kind === 'pick') {
     endPick(!bCancelled)
@@ -596,7 +599,7 @@ let oWatcher: ResizeObserver | undefined
 onMounted(() => {
   const oShade = getComputedStyle(oRoot.value!).getPropertyValue('--stage-tone').split(',').map(Number) as [number, number, number]
   try {
-    oPreview.value = new Preview(oCanvas.value!, oShade, { missing: (sWhy) => say(sWhy, true), lost: () => emit('lost'), ready: () => (bLoading.value = oPreview.value?.loading ?? false) }, isWide(oSession.doc.value))
+    oPreview.value = new Preview(oCanvas.value!, oOver.value!, oShade, { missing: (sWhy) => say(sWhy, true), lost: () => emit('lost'), ready: () => (bLoading.value = oPreview.value?.loading ?? false) }, isWide(oSession.doc.value))
   } catch (oError) {
     sayError(oError)
     return
@@ -619,6 +622,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   oWatcher?.disconnect()
+  oSession.hold(false)
   cancelAnimationFrame(iMoving)
   removeEventListener('keydown', holdSpace)
   removeEventListener('keyup', holdSpace)
@@ -645,6 +649,7 @@ watch([() => original, bMask, () => oDesk.brush.veil, () => oSession.selected.va
 // While its size is being changed, the brush is shown in the middle
 watch(() => [oDesk.brush.size, oDesk.brush.soft, ...Object.values(oDesk.ink.sizes), oDesk.erase.size], () => fTip.value && Object.assign(oTip, { x: oStage.value.w / 2, y: oStage.value.h / 2, seen: true }))
 watch([bMask, () => oDesk.ink.view, bDraw], () => (oTip.seen = false))
+watch(() => bDraw.value || bErase.value, (bPaints) => !bPaints && oPreview.value?.restLive())
 
 // ---- The photo of a cell -----------------------------------------------------------------------
 
@@ -694,6 +699,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
 <template>
   <div ref="root" class="stage" :class="{ masking: fTip }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @pointerleave="oTip.seen = false" @click="click" @wheel.prevent="wheel" @contextmenu.prevent>
     <canvas ref="canvas" role="img" :aria-label="`${oSession.name.value}, ${oSession.doc.value.w} por ${oSession.doc.value.h} píxeles`" />
+    <canvas ref="over" class="sheet" aria-hidden="true" width="1" height="1" />
     <p v-if="bLoading" class="wait" role="status">Abriendo la foto…</p>
 
     <template v-if="!original && !oDesk.crop">
@@ -756,6 +762,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
 .stage { --stage-tone: 0.118, 0.118, 0.118; position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .masking { cursor: none; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.sheet { pointer-events: none; }
 .lines { position: absolute; inset: 0; pointer-events: none; }
 polygon { fill: none; stroke: var(--accent); stroke-width: 2; }
 polygon.still { stroke: #d0d0d0; stroke-dasharray: 7 6; }

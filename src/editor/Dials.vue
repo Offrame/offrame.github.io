@@ -5,6 +5,7 @@ import { computed } from 'vue'
 import Icon from '../ui/Icon.vue'
 import type { IconName } from '../ui/icons'
 import Ruler from '../ui/Ruler.vue'
+import { useTwice } from '../ui/twice'
 import Colours from './Colours.vue'
 import { useDesk } from './desk'
 
@@ -29,16 +30,22 @@ const oDesk = useDesk()
 const isHeld = (oDial: RoundDial): boolean => !oDial.icon
 const oHeld = computed(() => dials.find((oDial) => oDial.id === oDesk.dials[shelf] && isHeld(oDial)) ?? dials.find(isHeld))
 const shown = ({ value: fValue = 0, min: fMin = -100 }: RoundDial): string => (fValue < 0 ? `−${-fValue}` : fValue > 0 && fMin < 0 ? `+${fValue}` : String(fValue))
-function touch(oDial: RoundDial): void {
-  if (isHeld(oDial)) oDesk.dials[shelf] = oDial.id
-  else emit('act', oDial.id)
+const isTwice = useTwice()
+/** One touch takes a control in hand, and two leave it as it was. */
+function touch(oDial: RoundDial, oEvent: Event): void {
+  if (!isHeld(oDial)) return emit('act', oDial.id)
+  oDesk.dials[shelf] = oDial.id
+  const { rest: fRest = 0 } = oDial
+  if (!isTwice(oDial.id, oEvent) || oDial.colour || oDial.value === fRest) return
+  emit('change', oDial.id, fRest)
+  emit('done')
 }
 </script>
 
 <template>
   <div v-if="!oDesk.wide" class="dials">
     <div class="strip">
-      <button v-for="oDial in dials" :key="oDial.id" type="button" :class="{ held: oDial.id === oHeld?.id, set: !oDial.icon && !oDial.colour && oDial.value !== (oDial.rest ?? 0) }" :aria-pressed="oDial.icon ? oDial.on : oDial.id === oHeld?.id" @click="touch(oDial)">
+      <button v-for="oDial in dials" :key="oDial.id" type="button" :class="{ held: oDial.id === oHeld?.id, set: !oDial.icon && !oDial.colour && oDial.value !== (oDial.rest ?? 0) }" :aria-pressed="oDial.icon ? oDial.on : oDial.id === oHeld?.id" @click="touch(oDial, $event)">
         <b v-if="oDial.colour" class="colour" :style="{ background: oDial.colour }" />
         <b v-else-if="oDial.icon" :class="{ on: oDial.on }"><Icon :name="oDial.icon" :size="21" /></b>
         <b v-else>{{ shown(oDial) }}</b>

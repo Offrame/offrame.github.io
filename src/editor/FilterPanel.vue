@@ -129,7 +129,7 @@ async function forget(): Promise<void> {
         <b>{{ oWorn.amount }}</b>
         <button v-if="sGroup === OWN && ownFilters.some(({ id }) => id === oWorn?.id)" type="button" class="forget" @click="forget">Borrar</button>
       </template>
-      <p v-else>{{ sGroup === OWN ? 'Guarda lo que le has hecho a esta foto para usarlo en otras.' : 'Elige uno y regula su intensidad.' }}</p>
+      <p v-else-if="sGroup === OWN">Guarda lo que le has hecho a esta foto para usarlo en otras.</p>
       <ToAll what="filter" />
     </div>
     <Dialog v-if="bNaming" title="Guardar como filtro" @close="bNaming = false">
@@ -159,6 +159,7 @@ async function forget(): Promise<void> {
 .line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
 .line b { flex: none; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
 .line p { font-size: var(--t-small); color: var(--ink-soft); }
+.all { margin-left: auto; }
 .forget { height: 44px; color: var(--accent-soft); font-weight: 600; }
 .about { font-size: var(--t-small); color: #cfcfcf; }
 form { display: flex; gap: 8px; margin-top: 4px; }

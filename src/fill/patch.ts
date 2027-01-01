@@ -35,12 +35,19 @@ export interface Pass {
   /** From 0 to 1. */
   soft: number
 }
-/** Paints how much of each point is under the brush. Crossing it twice does not count twice. */
-export function paintPass(oPen: Pen, { points: aPoints, size: fSize, soft: fSoft }: Pass, w: number, h: number, bInside = false, fLeast = 1): void {
+/** Paints how much of each point is under the brush. Crossing it twice does not count twice. With `oNear`, only what reaches that part. */
+export function paintPass(oPen: Pen, { points: aPoints, size: fSize, soft: fSoft }: Pass, w: number, h: number, bInside = false, fLeast = 1, oNear?: Box): void {
   oPen.lineJoin = oPen.lineCap = 'round'
   oPen.strokeStyle = oPen.fillStyle = '#fff'
   oPen.beginPath()
-  for (let i = 0; i < aPoints.length; i += 2) oPen.lineTo(aPoints[i] * w, aPoints[i + 1] * h)
+  const fHalf = Math.max(fLeast, fSize * w) / 2
+  for (let i = 0; i < aPoints.length; i += 2) {
+    const [x, y] = [aPoints[i] * w, aPoints[i + 1] * h]
+    const [fX, fY] = i ? [aPoints[i - 2] * w, aPoints[i - 1] * h] : [x, y]
+    const bFar = oNear && (Math.max(x, fX) + fHalf < oNear.x || Math.min(x, fX) - fHalf > oNear.x + oNear.w || Math.max(y, fY) + fHalf < oNear.y || Math.min(y, fY) - fHalf > oNear.y + oNear.h)
+    if (bFar || !i) oPen.moveTo(x, y)
+    else oPen.lineTo(x, y)
+  }
   if (aPoints.length === 2) oPen.lineTo(aPoints[0] * w + w * 1e-5, aPoints[1] * h)
   const iRings = Math.max(1, Math.min(16, Math.round(fSoft * 16)))
   let fSoFar = 0

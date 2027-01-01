@@ -101,6 +101,40 @@ ENGINE = """async () => {
   return mResult
 }"""
 
+# A stroke that grows piece by piece, on the screen or among the layers, against the same one painted at once
+STROKES = """async () => {
+  const { LiveSheet, Patches } = await import('/src/editor/live.ts')
+  const { boundsOf, grownIn, BRUSHES, SHAPES } = await import('/src/ink/ink.ts')
+  const { paintMark } = await import('/src/ink/paint.ts')
+  const W = 700, H = 900, aOff = [], frame = () => new Promise(requestAnimationFrame)
+  let iSeed = 5; const next = () => (iSeed = (iSeed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+  for (const [sInto, aInto] of [['straight', [500, 0, 0, 500, 60, 40]], ['turned', [300, 170, -170, 300, 210, 30]]])
+    for (const bOver of [true, false])
+      for (const oKind of [...BRUSHES, ...SHAPES]) {
+        const bLine = BRUSHES.includes(oKind), oOver = document.createElement('canvas'), oChip = document.createElement('canvas'), oOn = oChip.getContext('2d')
+        oChip.width = W; oChip.height = H
+        // A chip that only remembers the pieces that it is given
+        const oRenderer = { clean: () => (oOn.clearRect(0, 0, W, H), oOn), patch: (_, oFrom, { x, y, w, h }) => (oOn.clearRect(x, y, w, h), oOn.drawImage(oFrom, 0, 0, w, h, x, y, w, h)), forget: () => {} }
+        const oLive = new LiveSheet(oOver, oRenderer, new Patches(oRenderer, false), false, () => ({ w: W, h: H, dots: 1, page: { x: 0, y: 0, w: W, h: H } }), () => {})
+        const oLook = { colour: '#e0457b', opacity: 60, size: 0.05 }
+        let oMark = bLine ? { kind: 'line', brush: oKind.id, points: [0.2, 0.2], ...(oKind.id === 'brush' && { press: [0.5] }), ...oLook } : { kind: 'shape', shape: oKind.id, ax: 0.3, ay: 0.3, bx: 0.3, by: 0.3, filled: false, ...oLook }
+        for (let iMove = 0; iMove < 45; iMove++) {
+          if (bLine) for (let i = 0; i <= next() * 4; i++) { oMark.points.push(Number((0.5 + Math.sin(iMove * 0.31 + i * 0.07) * 0.4).toFixed(5)), Number((0.5 + Math.cos(iMove * 0.23 + i * 0.05) * 0.45).toFixed(5))); oMark.press?.push(next()) }
+          else oMark = { ...oMark, bx: 0.3 + Math.sin(iMove * 0.2) * 0.5, by: 0.35 + iMove * 0.012 }
+          const oNow = oMark
+          oLive.show({ opacity: 1, blend: 'normal', into: aInto, points: () => (bLine ? oNow.points.length / 2 : 0), changed: (iShown) => (bLine ? grownIn(oNow, iShown) : boundsOf([oNow])), paint: (oPen, base, oNear) => paintMark(oPen, oNow, base, false, oNear) }, bOver)
+          await frame()
+        }
+        const oWhole = document.createElement('canvas'); oWhole.width = W; oWhole.height = H
+        paintMark(oWhole.getContext('2d'), oMark, (oPen) => oPen.setTransform(...aInto), false)
+        const a = (bOver ? oOver : oChip).getContext('2d').getImageData(0, 0, W, H).data, b = oWhole.getContext('2d').getImageData(0, 0, W, H).data
+        // The smoothing of an edge depends on how much of the line is painted: what matters is that nothing is missing or left behind
+        let iMost = 0, iOff = 0; for (let i = 3; i < a.length; i += 4) { const iFar = Math.abs(a[i] - b[i]); iMost = Math.max(iMost, iFar); if (iFar > 12) iOff++ }
+        if (iMost > 70 || iOff > 600) aOff.push([oKind.id, sInto, bOver ? 'over' : 'among', iMost, iOff].join(' '))
+      }
+  return aOff
+}"""
+
 with sync_playwright() as p:
     oBrowser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
     oPage = oBrowser.new_page()
@@ -113,5 +147,8 @@ with sync_playwright() as p:
     assert mFound.pop('flat') == ''
     for sName, fValue in mFound.items():
         assert fValue <= (20 if sName.endswith('pixels off') else 0.5 if 'turned' in sName or 'color-' in sName or sName in ('enlarged', 'shrunk') else 8 if sName.startswith('seams') else 3), (sName, fValue)
+    aOff = oPage.evaluate(STROKES)
+    print('strokes that change when they end:', aOff)
+    assert not aOff
     oBrowser.close()
 print('OK')

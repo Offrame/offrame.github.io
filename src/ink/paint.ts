@@ -1,10 +1,11 @@
 /* Paints what was drawn, at any size. Each brush is a way of going over the same line, and all of them give the same
-   result when the sheet is larger: what is random starts from the line itself. */
+   result when the sheet is larger: what is random starts from the line itself. While a line is being made only a part of
+   the sheet is painted again, and what does not reach that part is left out: the result is the same. */
 
 import { penOf } from '../engine/colour'
 import type { Box } from '../engine/recipe'
 import { borrow, giveBack, sizeFor, type Sheet } from '../engine/sheets'
-import { headOf, headSpots, type Ink, type LineInk, type ShapeInk } from './ink'
+import { boundsOf, headOf, headSpots, LANDING, type Ink, type LineInk, type ShapeInk } from './ink'
 
 type Pen = OffscreenCanvasRenderingContext2D
 type Base = (oPen: Pen) => void
@@ -21,32 +22,80 @@ export function paintInk(aMarks: Ink[], oFrame: Box, iWide: number, bLively: boo
   return oInto
 }
 
-/** `base` takes the pen from the units of the drawing to the dots of the sheet. */
-export function paintMark(oPen: Pen, oMark: Ink, base: Base, bLively: boolean): void {
+/** `base` takes the pen from the units of the drawing to the dots of the sheet. With `oNear`, in those same units, the
+    only thing that matters is what is seen in it. */
+export function paintMark(oPen: Pen, oMark: Ink, base: Base, bLively: boolean, oNear?: Box): void {
   oPen.save()
   base(oPen)
   oPen.lineJoin = oPen.lineCap = 'round'
   if (oMark.kind === 'rub') {
     oPen.globalCompositeOperation = 'destination-out'
-    follow(oPen, oMark.points)
+    follow(oPen, oMark.points, oNear, oMark.size / 2)
     oPen.lineWidth = oMark.size
     oPen.stroke()
   } else {
     oPen.strokeStyle = oPen.fillStyle = oMark.colour
     oPen.globalAlpha = oMark.opacity / 100
     if (oMark.kind === 'shape') paintShape(oPen, oMark)
-    else WAYS[oMark.brush](oPen, oMark, base, bLively)
+    else WAYS[oMark.brush](oPen, oMark, oNear, bLively)
   }
   oPen.restore()
 }
 
-/** A line that goes smoothly by the points that the hand left. */
-function follow(oPen: Pen, aPoints: number[]): void {
+/** A line that goes smoothly by the points that the hand left. The pieces of it that stay further than `fHalf` from
+    what matters are jumped over. */
+function follow(oPen: Pen, aPoints: number[], oNear?: Box, fHalf = 0): void {
   oPen.beginPath()
-  oPen.moveTo(aPoints[0], aPoints[1])
-  if (aPoints.length < 4) return oPen.lineTo(aPoints[0] + 1e-5, aPoints[1])
-  for (let i = 2; i < aPoints.length - 2; i += 2) oPen.quadraticCurveTo(aPoints[i], aPoints[i + 1], (aPoints[i] + aPoints[i + 2]) / 2, (aPoints[i + 1] + aPoints[i + 3]) / 2)
-  oPen.lineTo(aPoints.at(-2)!, aPoints.at(-1)!)
+  let [fX, fY] = aPoints
+  if (aPoints.length < 4) {
+    oPen.moveTo(fX, fY)
+    return oPen.lineTo(fX + 1e-5, fY)
+  }
+  let bDown = false
+  for (let i = 2; i < aPoints.length; i += 2) {
+    const bLast = i === aPoints.length - 2
+    const [fMidX, fMidY] = [aPoints[i], aPoints[i + 1]]
+    const fToX = bLast ? fMidX : (fMidX + aPoints[i + 2]) / 2
+    const fToY = bLast ? fMidY : (fMidY + aPoints[i + 3]) / 2
+    const bSeen = !oNear || (Math.max(fX, fMidX, fToX) + fHalf >= oNear.x && Math.min(fX, fMidX, fToX) - fHalf <= oNear.x + oNear.w && Math.max(fY, fMidY, fToY) + fHalf >= oNear.y && Math.min(fY, fMidY, fToY) - fHalf <= oNear.y + oNear.h)
+    if (bSeen && !bDown) oPen.moveTo(fX, fY)
+    if (bSeen && bLast) oPen.lineTo(fToX, fToY)
+    else if (bSeen) oPen.quadraticCurveTo(fMidX, fMidY, fToX, fToY)
+    bDown = bSeen
+    fX = fToX
+    fY = fToY
+  }
+}
+/** Whether a dot can be seen in what matters. */
+const isSeen = (x: number, y: number, fRadius: number, oNear?: Box): boolean => !oNear || (x + fRadius >= oNear.x && x - fRadius <= oNear.x + oNear.w && y + fRadius >= oNear.y && y - fRadius <= oNear.y + oNear.h)
+/** Paints on a sheet apart, no larger than what it takes up, and brings it with the transparency that the pen has. */
+function apart(oPen: Pen, { x, y, w, h }: Box, bLively: boolean, paint: (oOn: Pen) => void): void {
+  const oInto = oPen.getTransform()
+  const aSpots = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([fX, fY]) => [oInto.a * fX + oInto.c * fY + oInto.e, oInto.b * fX + oInto.d * fY + oInto.f])
+  const aAcross = aSpots.map(([fX]) => fX)
+  const aDown = aSpots.map(([, fY]) => fY)
+  const iLeft = Math.max(0, Math.floor(Math.min(...aAcross)) - 2)
+  const iTop = Math.max(0, Math.floor(Math.min(...aDown)) - 2)
+  const iWide = Math.min(oPen.canvas.width, Math.ceil(Math.max(...aAcross)) + 2) - iLeft
+  const iHigh = Math.min(oPen.canvas.height, Math.ceil(Math.max(...aDown)) + 2) - iTop
+  if (iWide <= 0 || iHigh <= 0) return
+  const oSheet = borrow(iWide, iHigh, bLively)
+  const oOn = penOf(oSheet, bLively)
+  oOn.setTransform(oInto.a, oInto.b, oInto.c, oInto.d, oInto.e - iLeft, oInto.f - iTop)
+  oOn.lineJoin = oOn.lineCap = 'round'
+  oOn.strokeStyle = oPen.strokeStyle
+  oOn.fillStyle = oPen.fillStyle
+  paint(oOn)
+  oPen.setTransform(1, 0, 0, 1, 0, 0)
+  oPen.drawImage(oSheet, iLeft, iTop)
+  giveBack(oSheet)
+}
+/** What two boxes have in common, or nothing. */
+function common(oOne: Box, oOther?: Box): Box {
+  if (!oOther) return oOne
+  const x = Math.max(oOne.x, oOther.x)
+  const y = Math.max(oOne.y, oOther.y)
+  return { x, y, w: Math.max(0, Math.min(oOne.x + oOne.w, oOther.x + oOther.w) - x), h: Math.max(0, Math.min(oOne.y + oOne.h, oOther.y + oOther.h) - y) }
 }
 /** Points close together along that same line, with how hard each was pressed. */
 function walk({ points: aPoints, press: aPress }: LineInk, fStep: number, each: (x: number, y: number, fPress: number) => void): void {
@@ -81,10 +130,10 @@ function chance(aPoints: number[]): () => number {
   }
 }
 /** A line that fades towards its edge, made of lines one inside another: where it crosses itself it does not get darker. */
-function faded(oPen: Pen, oMark: LineInk, fWidest: number, shareAt: (fFromEdge: number) => number, iRings: number): void {
+function faded(oPen: Pen, oMark: LineInk, fWidest: number, shareAt: (fFromEdge: number) => number, iRings: number, oNear?: Box): void {
   const fFull = oPen.globalAlpha
   let fSoFar = 0
-  follow(oPen, oMark.points)
+  follow(oPen, oMark.points, oNear, fWidest / 2)
   for (let i = 1; i <= iRings; i++) {
     const fWanted = shareAt(i / iRings) * fFull
     oPen.globalAlpha = Math.max(0, Math.min(1, 1 - (1 - fWanted) / (1 - fSoFar)))
@@ -95,30 +144,31 @@ function faded(oPen: Pen, oMark: LineInk, fWidest: number, shareAt: (fFromEdge: 
   oPen.globalAlpha = fFull
 }
 
-const WAYS: Record<LineInk['brush'], (oPen: Pen, oMark: LineInk, base: Base, bLively: boolean) => void> = {
-  pen: (oPen, oMark) => {
-    follow(oPen, oMark.points)
+const WAYS: Record<LineInk['brush'], (oPen: Pen, oMark: LineInk, oNear: Box | undefined, bLively: boolean) => void> = {
+  pen: (oPen, oMark, oNear) => {
+    follow(oPen, oMark.points, oNear, oMark.size / 2)
     oPen.lineWidth = oMark.size
     oPen.stroke()
   },
-  marker: (oPen, oMark) => {
-    follow(oPen, oMark.points)
+  marker: (oPen, oMark, oNear) => {
+    follow(oPen, oMark.points, oNear, oMark.size / 2)
     oPen.globalAlpha *= 0.5
     oPen.lineCap = oMark.points.length < 4 ? 'round' : 'butt'
     oPen.lineWidth = oMark.size
     oPen.stroke()
   },
   dash: (oPen, oMark) => {
+    // All of it always: where each dot falls depends on what comes before
     follow(oPen, oMark.points)
     oPen.setLineDash([oMark.size * 0.01, oMark.size * 1.9])
     oPen.lineWidth = oMark.size
     oPen.stroke()
   },
-  brush: (oPen, oMark) => {
+  brush: (oPen, oMark, oNear) => {
     // Thinner at both ends, as when a brush lands and leaves
     let fLong = 0
     for (let i = 2; i < oMark.points.length; i += 2) fLong += Math.hypot(oMark.points[i] - oMark.points[i - 2], oMark.points[i + 1] - oMark.points[i - 1])
-    const fEnd = Math.min(fLong * 0.35, oMark.size * 2.4)
+    const fEnd = Math.min(fLong * 0.35, oMark.size * LANDING)
     oPen.beginPath()
     let fGone = 0
     let oWas: { x: number; y: number } | undefined
@@ -127,18 +177,19 @@ const WAYS: Record<LineInk['brush'], (oPen: Pen, oMark: LineInk, base: Base, bLi
       oWas = { x, y }
       const fEdge = fEnd ? Math.min(1, fGone / fEnd, (fLong - fGone) / fEnd) : 1
       const fRadius = oMark.size * 0.5 * (0.35 + fPress * 1.1) * (0.12 + 0.88 * Math.sqrt(Math.max(0, fEdge)))
+      if (!isSeen(x, y, fRadius, oNear)) return
       oPen.moveTo(x + fRadius, y)
       oPen.arc(x, y, fRadius, 0, Math.PI * 2)
     })
     oPen.fill()
   },
-  soft: (oPen, oMark) => faded(oPen, oMark, oMark.size, (f) => f * f * (3 - 2 * f), 18),
-  neon: (oPen, oMark) => {
+  soft: (oPen, oMark, oNear) => faded(oPen, oMark, oMark.size, (f) => f * f * (3 - 2 * f), 18, oNear),
+  neon: (oPen, oMark, oNear) => {
     const fFull = oPen.globalAlpha
     oPen.globalAlpha = fFull * 0.85
-    faded(oPen, oMark, oMark.size * 5, (f) => f ** 3, 22)
+    faded(oPen, oMark, oMark.size * 5, (f) => f ** 3, 22, oNear)
     oPen.globalAlpha = fFull
-    follow(oPen, oMark.points)
+    follow(oPen, oMark.points, oNear, oMark.size / 2)
     oPen.lineWidth = oMark.size
     oPen.stroke()
     // The heart of the tube, which is almost white whatever its colour
@@ -147,7 +198,7 @@ const WAYS: Record<LineInk['brush'], (oPen: Pen, oMark: LineInk, base: Base, bLi
     oPen.lineWidth = oMark.size * 0.5
     oPen.stroke()
   },
-  spray: (oPen, oMark) => {
+  spray: (oPen, oMark, oNear) => {
     const next = chance(oMark.points)
     oPen.beginPath()
     walk(oMark, oMark.size * 0.16, (x, y) => {
@@ -157,33 +208,27 @@ const WAYS: Record<LineInk['brush'], (oPen: Pen, oMark: LineInk, base: Base, bLi
         const fRadius = oMark.size * (0.008 + next() * 0.014)
         const fX = x + Math.cos(fTurn) * fFar
         const fY = y + Math.sin(fTurn) * fFar
+        if (!isSeen(fX, fY, fRadius, oNear)) continue
         oPen.moveTo(fX + fRadius, fY)
         oPen.arc(fX, fY, fRadius, 0, Math.PI * 2)
       }
     })
     oPen.fill()
   },
-  chalk: (oPen, oMark, base, bLively) => {
-    const oSheet = borrow(oPen.canvas.width, oPen.canvas.height, bLively)
-    const oOn = penOf(oSheet, bLively)
-    base(oOn)
-    oOn.lineJoin = oOn.lineCap = 'round'
-    oOn.strokeStyle = oMark.colour
-    follow(oOn, oMark.points)
-    oOn.lineWidth = oMark.size
-    oOn.stroke()
-    // What the paper does not take
-    const oGrain = oOn.createPattern(grain(), 'repeat')!
-    const fScale = (oMark.size / GRAIN) * 2.2
-    oGrain.setTransform(new DOMMatrix([fScale, 0, 0, fScale, 0, 0]))
-    oOn.globalCompositeOperation = 'destination-out'
-    oOn.strokeStyle = oGrain
-    oOn.lineWidth = oMark.size * 1.1
-    oOn.stroke()
-    oPen.setTransform(1, 0, 0, 1, 0, 0)
-    oPen.drawImage(oSheet, 0, 0)
-    giveBack(oSheet)
-  },
+  chalk: (oPen, oMark, oNear, bLively) =>
+    apart(oPen, common(boundsOf([oMark]), oNear), bLively, (oOn) => {
+      follow(oOn, oMark.points, oNear, oMark.size * 0.55)
+      oOn.lineWidth = oMark.size
+      oOn.stroke()
+      // What the paper does not take
+      const oGrain = oOn.createPattern(grain(), 'repeat')!
+      const fScale = (oMark.size / GRAIN) * 2.2
+      oGrain.setTransform(new DOMMatrix([fScale, 0, 0, fScale, 0, 0]))
+      oOn.globalCompositeOperation = 'destination-out'
+      oOn.strokeStyle = oGrain
+      oOn.lineWidth = oMark.size * 1.1
+      oOn.stroke()
+    }),
 }
 const GRAIN = 160
 let oGrainSheet: Sheet | undefined
@@ -240,7 +285,7 @@ function paintShape(oPen: Pen, oMark: ShapeInk): void {
       oPen.fill(oWhole)
       return oPen.stroke(oWhole)
     }
-    return solid(oPen, (oOn) => {
+    return apart(oPen, boundsOf([oMark]), false, (oOn) => {
       oOn.lineWidth = fSize
       oOn.beginPath()
       oOn.moveTo(ax, ay)
@@ -283,17 +328,4 @@ function bubble(oPen: Pen, x: number, y: number, w: number, h: number): void {
   oPen.arcTo(x, y + h, x, y, fRound)
   oPen.arcTo(x, y, x + w, y, fRound)
   oPen.closePath()
-}
-/** Paints something made of several pieces as if it were one, with the transparency that the pen has. */
-function solid(oPen: Pen, paint: (oOn: Pen) => void): void {
-  const oSheet = borrow(oPen.canvas.width, oPen.canvas.height, false)
-  const oOn = penOf(oSheet, false)
-  oOn.setTransform(oPen.getTransform())
-  oOn.lineJoin = oOn.lineCap = 'round'
-  oOn.strokeStyle = oPen.strokeStyle
-  oOn.fillStyle = oPen.fillStyle
-  paint(oOn)
-  oPen.setTransform(1, 0, 0, 1, 0, 0)
-  oPen.drawImage(oSheet, 0, 0)
-  giveBack(oSheet)
 }

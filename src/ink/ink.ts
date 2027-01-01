@@ -47,6 +47,8 @@ export interface RubInk {
 }
 export type Ink = LineInk | ShapeInk | RubInk
 
+/** Along how many times its width a brush lands and leaves. */
+export const LANDING = 2.4
 /** How many times its own width each brush reaches. */
 const REACH: Record<BrushId, number> = { pen: 1, brush: 1.5, marker: 1, neon: 5, soft: 1, chalk: 1.05, spray: 1.5, dash: 1 }
 /** Length of the head of an arrow. */
@@ -89,6 +91,33 @@ export function boundsOf(aMarks: Ink[]): Box {
   }
   if (fLeft === Infinity) return { x: 0, y: 0, w: 0.01, h: 0.01 }
   return { x: fLeft, y: fTop, w: Math.max(1e-4, fRight - fLeft), h: Math.max(1e-4, fBottom - fTop) }
+}
+
+/** What is seen differently on the sheet when a line that had `iShown` points has the ones that it has now. */
+export function grownIn(oMark: LineInk | RubInk, iShown: number): Box {
+  const { points: aPoints, size: fSize } = oMark
+  const fHalf = (fSize * (oMark.kind === 'line' ? REACH[oMark.brush] : 1)) / 2
+  // The last piece went straight to where the finger was, and now it bends
+  let iFrom = Math.max(0, iShown - 2)
+  if (oMark.kind === 'line' && oMark.brush === 'brush') {
+    // And the end was thinner, as the start also is while there is not enough of it
+    const far = (i: number): number => Math.hypot(aPoints[i * 2] - aPoints[i * 2 - 2], aPoints[i * 2 + 1] - aPoints[i * 2 - 1])
+    let fLong = 0
+    for (let i = iShown - 1; i > 0; i--) {
+      if (fLong < fSize * LANDING) iFrom = Math.min(iFrom, i - 1)
+      fLong += far(i)
+    }
+    if (fLong * 0.35 < fSize * LANDING) iFrom = 0
+  }
+  let [fLeft, fTop] = [aPoints[iFrom * 2], aPoints[iFrom * 2 + 1]]
+  let [fRight, fBottom] = [fLeft, fTop]
+  for (let i = iFrom * 2; i < aPoints.length; i += 2) {
+    fLeft = Math.min(fLeft, aPoints[i])
+    fRight = Math.max(fRight, aPoints[i])
+    fTop = Math.min(fTop, aPoints[i + 1])
+    fBottom = Math.max(fBottom, aPoints[i + 1])
+  }
+  return { x: fLeft - fHalf, y: fTop - fHalf, w: fRight - fLeft + fHalf * 2, h: fBottom - fTop + fHalf * 2 }
 }
 
 /** A layer that begins with something drawn on the page. */

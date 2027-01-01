@@ -46,6 +46,9 @@ export class Session {
   private iTries = 0
   private oWorks = new Set<Promise<unknown>>()
   private bClosed = false
+  private bHeld = false
+  /** It was going to be kept, and a finger was there. */
+  private bLate = false
   private oSaving: Promise<void> = Promise.resolve()
 
   private constructor(readonly id: string, sName: string, private iCreated: number, oHistory: History, sSelected?: string, sThumb = '') {
@@ -137,7 +140,14 @@ export class Session {
   saveSoon(): void {
     this.state.value = 'saving'
     clearTimeout(this.iTimer)
-    this.iTimer = window.setTimeout(() => void this.save(), SAVE_AFTER)
+    this.iTimer = window.setTimeout(() => (this.bHeld ? (this.bLate = true) : void this.save()), SAVE_AFTER)
+  }
+  /** While a finger is on the screen nothing is kept, because the work of it would be felt under the finger. */
+  hold(bHeld: boolean): void {
+    this.bHeld = bHeld
+    if (bHeld || !this.bLate) return
+    this.bLate = false
+    if (this.iTimer) this.saveSoon()
   }
   /** One at a time and in order; the last one always wins. */
   save(): Promise<void> {

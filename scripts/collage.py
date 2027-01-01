@@ -56,7 +56,7 @@ with sync_playwright() as p:
 
     def look():
         oPage.wait_for_timeout(900)
-        return Image.open(io.BytesIO(oPage.locator('.stage canvas').first.screenshot())).convert('RGB')
+        return Image.open(io.BytesIO(oPage.locator('.stage canvas[role=img]').first.screenshot())).convert('RGB')
 
     def ready():
         expect(oPage.get_by_text('Abriendo la foto')).to_have_count(0)
@@ -107,7 +107,7 @@ with sync_playwright() as p:
     oPanel.get_by_role('radio', name='Foto desenfocada').click()
     oPanel.get_by_role('tab', name='Formato').click()
     oPanel.get_by_role('radio', name='1 por 1').click()
-    expect(oPage.locator('.stage canvas').first).to_have_attribute('aria-label', re.compile('4096 por 4096'))
+    expect(oPage.locator('.stage canvas[role=img]').first).to_have_attribute('aria-label', re.compile('4096 por 4096'))
     shot('c3-formato')
 
     # Cells that are divided, filled, joined and kept as a template

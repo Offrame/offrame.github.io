@@ -80,9 +80,12 @@ export function paintMask(oSheet: OffscreenCanvas, { from: sFrom, ramp: oRamp, s
   return oPen
 }
 
-/** The sheet of a mask, with its longest side as asked. */
-export function maskSheet(oMask: Mask, fRatio: number, iLongest: number): OffscreenCanvas {
-  const oSheet = new OffscreenCanvas(Math.max(1, Math.round(fRatio >= 1 ? iLongest : iLongest * fRatio)), Math.max(1, Math.round(fRatio >= 1 ? iLongest / fRatio : iLongest)))
+/** The sheet of a mask, with its longest side as asked. Making one takes longer than painting it: another one can be given. */
+export function maskSheet(oMask: Mask, fRatio: number, iLongest: number, oSheet = new OffscreenCanvas(1, 1)): OffscreenCanvas {
+  const iWide = Math.max(1, Math.round(fRatio >= 1 ? iLongest : iLongest * fRatio))
+  const iHigh = Math.max(1, Math.round(fRatio >= 1 ? iLongest / fRatio : iLongest))
+  if (oSheet.width !== iWide) oSheet.width = iWide
+  if (oSheet.height !== iHigh) oSheet.height = iHigh
   paintMask(oSheet, oMask)
   return oSheet
 }
