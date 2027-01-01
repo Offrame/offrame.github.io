@@ -8,6 +8,7 @@ import CutPanel from '../editor/CutPanel.vue'
 import CutStage from '../editor/CutStage.vue'
 import DrawPanel from '../editor/DrawPanel.vue'
 import { canMove, setDesk, TOOLS, type ToolId } from '../editor/desk'
+import ErasePanel from '../editor/ErasePanel.vue'
 import ExportSheet from '../editor/ExportSheet.vue'
 import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
@@ -55,6 +56,8 @@ function choose(sTool: ToolId): void {
   oDesk.picking = null
   // Light and filters are for photos: with something else in hand, they go back to the photo that was
   if ((sTool === 'adjust' || sTool === 'filters') && !takesLight(oSession.layer.value)) oSession.selected.value = sGround
+  // What is put right is a photo
+  if (sTool === 'erase' && oSession.layer.value?.kind !== 'photo') oSession.selected.value = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
   oDesk.layerView = 'list'
   oDesk.adjustView = 'dials'
   oDesk.apart = false
@@ -287,6 +290,7 @@ onBeforeUnmount(() => {
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
       <TextPanel v-else-if="oDesk.tool === 'text'" />
       <DrawPanel v-else-if="oDesk.tool === 'draw'" />
+      <ErasePanel v-else-if="oDesk.tool === 'erase'" />
       <StickerPanel v-else-if="oDesk.tool === 'stickers'" @cut="startCut" @photos="addPhotos" />
       <AdjustPanel v-else-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
       <section v-else-if="oTool.later" class="later" :aria-label="oTool.name">

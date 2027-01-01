@@ -70,9 +70,16 @@ interface LayerBase {
   filter?: Worn
   mask?: Mask
 }
+/** A piece that goes on top of a photo, and the part of it that it takes up. */
+export interface Fix {
+  picture: string
+  box: Box
+}
 export interface PhotoLayer extends LayerBase {
   kind: 'photo'
   picture: string
+  /** What was rubbed out or copied in it, from first to last. */
+  fixes?: Fix[]
   /** Width divided by height. */
   ratio: number
   place: Place
@@ -248,11 +255,13 @@ export function freeName(oDoc: Doc, sBase: string): string {
 }
 /** The photo that fills the letters of a text, for each of its looks. */
 const fillsOf = ({ style: oStyle, spans: aSpans }: TextBody): string[] => [oStyle.fill, ...aSpans.flatMap(({ own: oOwn }) => oOwn.fill ?? [])].flatMap((oFill) => (oFill.kind === 'picture' ? [oFill.picture] : []))
-export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
+export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture)] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
+/** What a photo looks like: the same one with something put right in it is another. */
+export const faceOf = ({ picture: sPicture, fixes: aFixes = [] }: PhotoLayer): string => [sPicture, ...aFixes.map((oFix) => oFix.picture)].join('+')
 export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => oDoc.layers.flatMap(picturesIn)))
 /** The same layer with other names for its pictures. */
 export function renamePictures(oLayer: Layer, rename: (sPicture: string) => string): Layer {
-  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture) }
+  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
   if (oLayer.kind === 'sticker') return { ...oLayer, picture: rename(oLayer.picture), cut: rename(oLayer.cut) }
   if (oLayer.kind !== 'text') return oLayer
   const renamed = (oFill: Fill): Fill => (oFill.kind === 'picture' ? { ...oFill, picture: rename(oFill.picture) } : oFill)

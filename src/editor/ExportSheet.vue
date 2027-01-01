@@ -8,7 +8,7 @@ import { Renderer } from '../engine/renderer'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
 import { paintInk } from '../ink/paint'
 import { aspectOf, isWide, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type StickerLayer, type TextLayer } from '../project/model'
-import { fileName, notesOf, openPhoto } from '../project/photos'
+import { fileName, notesOf, openFixes, openPhoto } from '../project/photos'
 import { paintSticker } from '../sticker/sticker'
 import { openFonts } from '../text/fonts'
 import { paintText } from '../text/paint'
@@ -59,6 +59,7 @@ const sourcesOf = (oDoc: Doc): SourceLayer[] =>
     .map((oLayer) => ({
       look: lookOf(oLayer, aspectOf(oDoc)),
       open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : oLayer.kind === 'text' ? (iWide) => textAt(oLayer, iWide, isWide(oDoc)) : oLayer.kind === 'draw' ? async (iWide) => paintInk(oLayer.marks, oLayer.frame, iWide, isWide(oDoc)) : oLayer.kind === 'sticker' ? (iWide) => stickerAt(oLayer, iWide, isWide(oDoc)) : undefined,
+      fixes: oLayer.kind === 'photo' && oLayer.fixes?.length ? () => openFixes(oLayer.fixes) : undefined,
       mask: oLayer.mask && { paint: (iLongest) => maskSheet(oLayer.mask!, sheetRatio(oLayer, oDoc), iLongest), inverse: oLayer.mask.inverse, page: masksPage(oLayer) },
     }))
 /** A text is not enlarged from what is seen: it is painted again at the size of the photo. */

@@ -6,9 +6,10 @@ import { aroundOf } from '../engine/export-photo'
 import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { Renderer, type Around, type Drawn } from '../engine/renderer'
-import { scanOf, SILENT } from '../engine/tone'
-import { aspectOf, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type Layer, type Mask, type DrawLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
-import { openPhoto } from '../project/photos'
+import { scanOf, SILENT, type Tone } from '../engine/tone'
+import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
+import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
+import { closeFixes, openFixes, openPhoto } from '../project/photos'
 import type { Ink } from '../ink/ink'
 import { sizeFor } from '../engine/sheets'
 import { paintMark } from '../ink/paint'
@@ -122,6 +123,8 @@ export class Preview {
   private fDots = 1
   private oRenderer: Renderer
   private mCopies = new Map<string, Copy>()
+  /** The last copy that was seen of each layer. */
+  private mFaces = new Map<string, string>()
   private mLoading = new Map<string, Promise<void>>()
   private mMasks = new Map<string, MaskCopy>()
   private mDetails = new Map<string, Detail>()
@@ -132,7 +135,9 @@ export class Preview {
   private mInks = new Map<string, InkCopy>()
   private mStickers = new Map<string, StickerCopy>()
   private mPieces = new Map<string, Promise<Piece> | Piece>()
-  private oLive: LiveInk | null = null
+  private oLive: (Omit<LiveInk, 'mark' | 'into'> & { tone?: Tone }) | null = null
+  /** The photo in hand as a sheet, for copying parts of it while the finger goes by. */
+  private oBench: { face: string; sheet: HTMLCanvasElement } | null = null
   private oLiveSheet = document.createElement('canvas')
   private oLiveTexture: WebGLTexture | undefined
   private iFrame = 0
@@ -159,7 +164,8 @@ export class Preview {
   show(oDoc: Doc): void {
     if (this.rehearsing) return
     this.doc = oDoc
-    for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo' && !this.mCopies.has(oLayer.picture)) void this.load(oLayer.picture)
+    for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo') void this.load(oLayer)
+    this.dropFaces()
     for (const [sLayer, oText] of this.mTexts) {
       if (oDoc.layers.some(({ id: sId }) => sId === sLayer)) continue
       this.oRenderer.forget(oText.texture)
@@ -182,37 +188,56 @@ export class Preview {
   // ---- Pictures --------------------------------------------------------------------------------
 
   /** Keeps a copy the size of the screen of a photo that is already open, and closes it. */
-  take(sPicture: string, oBitmap: ImageBitmap): void {
+  private take(sFace: string, oBitmap: ImageBitmap, aFixes: OpenFix[]): void {
     const fScale = Math.min(1, COPY_SIDE / Math.max(oBitmap.width, oBitmap.height))
     const oSmall = new OffscreenCanvas(Math.max(1, Math.round(oBitmap.width * fScale)), Math.max(1, Math.round(oBitmap.height * fScale)))
-    penOf(oSmall, this.bWide).drawImage(oBitmap, 0, 0, oSmall.width, oSmall.height)
+    drawFixed(penOf(oSmall, this.bWide), oBitmap, aFixes, { x: 0, y: 0, w: oBitmap.width, h: oBitmap.height }, oSmall.width, oSmall.height)
     const oThumb = document.createElement('canvas')
     const fThumb = 108 / Math.min(oSmall.width, oSmall.height)
     oThumb.width = Math.round(oSmall.width * fThumb)
     oThumb.height = Math.round(oSmall.height * fThumb)
     oThumb.getContext('2d')!.drawImage(oSmall, 0, 0, oThumb.width, oThumb.height)
     const aPixels = oThumb.getContext('2d')!.getImageData(0, 0, oThumb.width, oThumb.height).data
-    this.mCopies.set(sPicture, { texture: this.oRenderer.upload(oSmall), around: aroundOf(this.oRenderer, oSmall), scan: scanOf(aPixels), square: squareOf(oSmall, this.bWide), thumb: oThumb.toDataURL('image/webp', 0.8), w: oSmall.width, h: oSmall.height, full: oBitmap.width })
+    this.mCopies.set(sFace, { texture: this.oRenderer.upload(oSmall), around: aroundOf(this.oRenderer, oSmall), scan: scanOf(aPixels), square: squareOf(oSmall, this.bWide), thumb: oThumb.toDataURL('image/webp', 0.8), w: oSmall.width, h: oSmall.height, full: oBitmap.width })
     oSmall.width = oSmall.height = 1
     oBitmap.close()
+    closeFixes(aFixes)
     this.paintSoon()
     this.tell.ready()
   }
-  private load(sPicture: string): Promise<void> {
-    if (this.mCopies.has(sPicture)) return Promise.resolve()
-    let oLoading = this.mLoading.get(sPicture)
+  private load(oLayer: PhotoLayer): Promise<void> {
+    const sFace = faceOf(oLayer)
+    if (this.mCopies.has(sFace)) return Promise.resolve()
+    let oLoading = this.mLoading.get(sFace)
     if (!oLoading) {
-      oLoading = openPhoto(sPicture)
-        .then((oBitmap) => (this.bGone ? oBitmap.close() : this.take(sPicture, oBitmap)))
+      oLoading = Promise.all([openPhoto(oLayer.picture), openFixes(oLayer.fixes)])
+        .then(([oBitmap, aFixes]) => (this.bGone ? oBitmap.close() : this.take(sFace, oBitmap, aFixes)))
         .catch((oError: Error) => this.tell.missing(oError.message))
-      this.mLoading.set(sPicture, oLoading)
+        .finally(() => this.mLoading.delete(sFace))
+      this.mLoading.set(sFace, oLoading)
     }
     return oLoading
+  }
+  /** The copy of a photo or, while the one with what has just been put right in it is being made, the one there was. */
+  private copyOf(oLayer: PhotoLayer): Copy | undefined {
+    const oCopy = this.mCopies.get(faceOf(oLayer))
+    if (oCopy) this.mFaces.set(oLayer.id, faceOf(oLayer))
+    return oCopy ?? this.mCopies.get(this.mFaces.get(oLayer.id) ?? '')
+  }
+  /** Each thing that is put right makes another copy of the photo: only the ones that are seen are kept. */
+  private dropFaces(): void {
+    const aSeen = new Set(this.doc.layers.flatMap((oLayer) => (oLayer.kind === 'photo' ? [faceOf(oLayer), this.mFaces.get(oLayer.id) ?? ''] : [])))
+    for (const [sFace, oCopy] of this.mCopies) {
+      if (!sFace.includes('+') || aSeen.has(sFace)) continue
+      this.oRenderer.forget(oCopy.texture)
+      this.oRenderer.forgetAround(oCopy.around)
+      this.mCopies.delete(sFace)
+    }
   }
   /** What a layer lacks. For one without a picture, what the picture under it all lacks. */
   scanFor(oLayer: Layer): number[] | undefined {
     const oPicture = oLayer.kind === 'photo' ? oLayer : this.doc.layers.find((oOne) => oOne.kind === 'photo')
-    return oPicture?.kind === 'photo' ? this.mCopies.get(oPicture.picture)?.scan : undefined
+    return oPicture?.kind === 'photo' ? this.copyOf(oPicture)?.scan : undefined
   }
   /** What a filter would be tried on: the photo of the layer or, if it has none, what is under it. */
   squareFor(oLayer: Layer): HTMLCanvasElement | undefined {
@@ -221,22 +246,22 @@ export class Preview {
       const oPiece = this.pieceOf(oLayer)
       return oPiece instanceof Promise ? undefined : squareOf(oPiece.photo, this.bWide)
     }
-    if (oLayer.kind === 'photo') return this.mCopies.get(oLayer.picture)?.square
+    if (oLayer.kind === 'photo') return this.copyOf(oLayer)?.square
     const aUnder = this.doc.layers.slice(0, this.doc.layers.indexOf(oLayer)).filter((oOne) => !oOne.hidden)
     return this.loading ? undefined : squareOf(this.snap(SQUARE * 2, aUnder), this.bWide)
   }
-  async thumbOf(sPicture: string): Promise<string | undefined> {
-    if (!this.mCopies.has(sPicture)) await this.load(sPicture)
-    return this.mCopies.get(sPicture)?.thumb
+  async thumbOf(oLayer: PhotoLayer): Promise<string | undefined> {
+    await this.load(oLayer)
+    return this.mCopies.get(faceOf(oLayer))?.thumb
   }
   get loading(): boolean {
-    return this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !this.mCopies.has(oLayer.picture))
+    return this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !this.copyOf(oLayer))
   }
 
   /** The colours that there are most of in the photo of the project. */
   palette(): string[] {
     const oFirst = this.doc.layers.find((oLayer) => oLayer.kind === 'photo')
-    const oSquare = oFirst?.kind === 'photo' ? this.mCopies.get(oFirst.picture)?.square : undefined
+    const oSquare = oFirst?.kind === 'photo' ? this.copyOf(oFirst)?.square : undefined
     return oSquare ? paletteOf(oSquare.getContext('2d')!.getImageData(0, 0, SQUARE, SQUARE).data) : []
   }
   /** What is being seen, as a sheet on which a colour can be read. */
@@ -375,6 +400,43 @@ export class Preview {
     }
     this.paintSoon()
   }
+  /** When it has what was last put right in it. */
+  seen(oLayer: PhotoLayer): Promise<void> {
+    return this.load(oLayer)
+  }
+  async layBench(oLayer: PhotoLayer): Promise<void> {
+    const sFace = faceOf(oLayer)
+    if (this.oBench?.face === sFace) return
+    const oBitmap = await openPhoto(oLayer.picture)
+    const aFixes = await openFixes(oLayer.fixes)
+    const fScale = Math.min(1, COPY_SIDE / Math.max(oBitmap.width, oBitmap.height))
+    const oSheet = this.oBench?.sheet ?? document.createElement('canvas')
+    oSheet.width = Math.round(oBitmap.width * fScale)
+    oSheet.height = Math.round(oBitmap.height * fScale)
+    drawFixed(penOf(oSheet, this.bWide), oBitmap, aFixes, { x: 0, y: 0, w: oBitmap.width, h: oBitmap.height }, oSheet.width, oSheet.height)
+    oBitmap.close()
+    closeFixes(aFixes)
+    this.oBench = { face: sFace, sheet: oSheet }
+  }
+  clearBench(): void {
+    if (this.oBench) this.oBench.sheet.width = this.oBench.sheet.height = 1
+    this.oBench = null
+  }
+  /** The photo, moved, where the finger has been so far. `aInto` takes a point of the photo to the stage, with its width as unit. */
+  cloneLive(oLayer: PhotoLayer, oPass: Pass, oAway: { x: number; y: number }, aInto: LiveInk['into']): void {
+    if (!this.oBench) return
+    const { oLiveSheet: oSheet } = this
+    oSheet.width = this.oCanvas.width
+    oSheet.height = this.oCanvas.height
+    const oPen = penOf(oSheet, this.bWide)
+    oPen.setTransform(...(aInto.map((fValue) => fValue * this.fDots) as LiveInk['into']))
+    paintPass(oPen, oPass, 1, 1 / oLayer.ratio, false, 0)
+    oPen.globalCompositeOperation = 'source-in'
+    oPen.drawImage(this.oBench.sheet, oAway.x, oAway.y / oLayer.ratio, 1, 1 / oLayer.ratio)
+    this.oLive = { above: oLayer.id, opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer) }
+    this.oLiveTexture = this.oRenderer.upload(oSheet, this.oLiveTexture)
+    this.paintSoon()
+  }
   /** Rubs out of a drawing what has just been gone over, without waiting for the end. */
   rubLive(oLayer: DrawLayer, oMark: Ink): void {
     const oCopy = this.inkOf(oLayer)
@@ -462,7 +524,7 @@ export class Preview {
       const { texture: oTexture, region: oRegion } = this.inkOf(oLayer)
       return { ...oShared, texture: oTexture, part: { x: (oRegion.x - oFrame.x) / oFrame.w, y: (oRegion.y - oFrame.y) / oFrame.h, w: oRegion.w / oFrame.w, h: oRegion.h / oFrame.h } }
     }
-    const oCopy = this.mCopies.get(oLayer.picture)
+    const oCopy = this.copyOf(oLayer)
     if (!oCopy) return null
     const oDetail = bDetail ? this.mDetails.get(oLayer.id) : undefined
     const oDrawn = { ...oShared, around: oCopy.around }
@@ -485,7 +547,7 @@ export class Preview {
   }
   private liveDrawn(): Drawn | undefined {
     if (!this.oLive || !this.oLiveTexture) return undefined
-    return { texture: this.oLiveTexture, look: { box: viewOf(this.camera, this.doc, this.oStage), opacity: this.oLive.opacity, blend: this.oLive.blend, tone: SILENT } }
+    return { texture: this.oLiveTexture, look: { box: viewOf(this.camera, this.doc, this.oStage), opacity: this.oLive.opacity, blend: this.oLive.blend, tone: this.oLive.tone ?? SILENT } }
   }
   paint(): void {
     cancelAnimationFrame(this.iFrame)
@@ -535,7 +597,7 @@ export class Preview {
   // ---- Detail ----------------------------------------------------------------------------------
 
   private keyOf(oLayer: Layer): string {
-    return oLayer.kind === 'photo' ? JSON.stringify([oLayer.picture, oLayer.place, this.camera, this.oStage]) : ''
+    return oLayer.kind === 'photo' ? JSON.stringify([faceOf(oLayer), oLayer.place, this.camera, this.oStage]) : ''
   }
   private async sharpen(): Promise<void> {
     const iRound = ++this.iRound
@@ -566,7 +628,7 @@ export class Preview {
     }
     for (const oLayer of this.doc.layers) {
       if (oLayer.kind !== 'photo' || oLayer.hidden || this.mDetails.has(oLayer.id)) continue
-      const oCopy = this.mCopies.get(oLayer.picture)
+      const oCopy = this.copyOf(oLayer)
       const fNeeded = oLayer.place.w * this.doc.w * this.camera.zoom * this.fDots
       if (!oCopy || oCopy.full <= oCopy.w || fNeeded < oCopy.w * 1.1) continue
       const oPart = seenThrough(intoLayer(lookOf(oLayer, fAspect), fAspect), oSight)
@@ -574,8 +636,10 @@ export class Preview {
       const sKey = this.keyOf(oLayer)
       const oBitmap = await openPhoto(oLayer.picture).catch(() => null)
       if (!oBitmap) continue
+      const aFixes = await openFixes(oLayer.fixes).catch(() => [])
       if (this.bGone || iRound !== this.iRound) {
         oBitmap.close()
+        closeFixes(aFixes)
         return
       }
       // And a little around it, for the controls that look at the neighbours
@@ -586,9 +650,10 @@ export class Preview {
       const iHigh = Math.min(oBitmap.height - iTop, Math.ceil(oPart.h * oBitmap.height) + iRim * 2)
       const fScale = Math.min(1, fNeeded / oBitmap.width, 4096 / Math.max(iWide, iHigh))
       const oPiece = new OffscreenCanvas(Math.max(1, Math.round(iWide * fScale)), Math.max(1, Math.round(iHigh * fScale)))
-      penOf(oPiece, this.bWide).drawImage(oBitmap, iLeft, iTop, iWide, iHigh, 0, 0, oPiece.width, oPiece.height)
+      drawFixed(penOf(oPiece, this.bWide), oBitmap, aFixes, { x: iLeft, y: iTop, w: iWide, h: iHigh }, oPiece.width, oPiece.height)
       const oReal = { x: iLeft / oBitmap.width, y: iTop / oBitmap.height, w: iWide / oBitmap.width, h: iHigh / oBitmap.height }
       oBitmap.close()
+      closeFixes(aFixes)
       this.mDetails.set(oLayer.id, { texture: this.oRenderer.upload(oPiece), part: oReal, key: sKey })
       oPiece.width = oPiece.height = 1
       this.paintSoon()

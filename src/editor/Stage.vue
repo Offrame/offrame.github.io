@@ -3,12 +3,14 @@
    two fingers enlarge and turn; a tap with two undoes and with three does it again. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { follow, intoLayer, ontoDoc } from '../engine/recipe'
-import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, coverLayer, EMPTY_MASK, freeName, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type AdjustLayer, type DrawLayer, type Stroke, type TextLayer } from '../project/model'
+import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, coverLayer, EMPTY_MASK, freeName, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type AdjustLayer, type DrawLayer, type PhotoLayer, type Stroke, type TextLayer } from '../project/model'
+import type { Pass } from '../fill/patch'
 import { pressOf, redraw, SHAPES, snapShape, startDrawing, type LineInk, type RubInk, type ShapeInk } from '../ink/ink'
 import { rewrapped } from '../text/layer'
 import Icon from '../ui/Icon.vue'
 import { say, sayError } from '../ui/notice'
-import { canMove, coverIn, drawingIn, isCropping, isDrawing, isMasking, useDesk, usePreview, useSession } from './desk'
+import { canMove, coverIn, drawingIn, isCropping, isDrawing, isErasing, isMasking, photoIn, useDesk, usePreview, useSession } from './desk'
+import { copyOver, takeAway } from './fixer'
 import { Preview } from './preview'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
 
@@ -32,8 +34,9 @@ const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').match
 const layer = computed(() => oSession.layer.value)
 const bMask = computed(() => !!layer.value && isMasking(oDesk, layer.value))
 const bDraw = computed(() => isDrawing(oDesk))
+const bErase = computed(() => isErasing(oDesk))
 /** Width of what paints or rubs out, when there is something like that in hand. */
-const fTip = computed(() => (bMask.value ? oDesk.brush.size : bDraw.value && oDesk.ink.view !== 'shape' && (oDesk.ink.view !== 'cover' || oDesk.ink.way === 'brush') ? oDesk.ink.sizes[oDesk.ink.view] : 0))
+const fTip = computed(() => (bMask.value ? oDesk.brush.size : bErase.value ? oDesk.erase.size : bDraw.value && oDesk.ink.view !== 'shape' && (oDesk.ink.view !== 'cover' || oDesk.ink.way === 'brush') ? oDesk.ink.sizes[oDesk.ink.view] : 0))
 const fAspect = computed(() => aspectOf(oSession.doc.value))
 /** The chosen layer, if it is one that has a place of its own. The floor of the project has no frame: it is everywhere. */
 const oFramed = computed<Placed | null>(() => {
@@ -117,6 +120,7 @@ type Act =
   | { kind: 'side'; layer: TextLayer; at: Spot; side: 1 | -1 }
   | { kind: 'pick' }
   | { kind: 'ink'; layer?: DrawLayer; grid: Grid; mark: LineInk | ShapeInk; time: number; press: number }
+  | { kind: 'erase'; layer: PhotoLayer; grid: Grid; pass: Pass; away?: Spot; sets?: boolean }
   | { kind: 'rub'; layer: DrawLayer; grid: Grid; mark: RubInk }
   | { kind: 'cover'; layer?: AdjustLayer; mask: Mask; stroke: Stroke; from: Spot; edited?: boolean }
   | { kind: 'pinchView'; from: Camera; at: [Spot, Spot] }
@@ -278,6 +282,62 @@ function endCover(oDoing: Act & { kind: 'cover' }): void {
   keepCover(oLayer, oNew)
 }
 
+// ---- Putting the photo right -------------------------------------------------------------------
+
+/** From a photo to the stage, with its width as unit both ways. */
+function gridOfPhoto(oLayer: PhotoLayer): Grid {
+  const aPath = ontoDoc(standOf(oLayer, fAspect.value), fAspect.value)
+  const at = (x: number, y: number): Spot => toStage(oCamera.value, oSession.doc.value, follow(aPath, x, y * oLayer.ratio))
+  const [oZero, oAcross, oDown] = [at(0, 0), at(1, 0), at(0, 1)]
+  return [oAcross.x - oZero.x, oAcross.y - oZero.y, oDown.x - oZero.x, oDown.y - oZero.y, oZero.x, oZero.y]
+}
+function startErase(oSpot: Spot): Act {
+  const oLayer = photoIn(oSession.doc.value, layer.value)
+  if (!oLayer || (oDesk.erase.busy && oDesk.erase.way === 'fill')) return { kind: 'rest' }
+  const { way: sWay, size: iSize, soft: iSoft, origin: oOrigin, away: oAway } = oDesk.erase
+  const oGrid = gridOfPhoto(oLayer)
+  const { x, y } = onLayer(oLayer, oSpot)
+  const oPass: Pass = { points: [x, y], size: iSize / unitOn(oGrid), soft: sWay === 'clone' ? iSoft / 100 : 0 }
+  if (sWay === 'fill') return { kind: 'erase', layer: oLayer, grid: oGrid, pass: oPass }
+  if (!oOrigin) return { kind: 'erase', layer: oLayer, grid: oGrid, pass: oPass, sets: true }
+  return { kind: 'erase', layer: oLayer, grid: oGrid, pass: oPass, away: oAway ?? { x: x - oOrigin.x, y: y - oOrigin.y } }
+}
+function showErase({ layer: oLayer, grid: aInto, pass: oPass, away: oAway }: Act & { kind: 'erase' }): void {
+  if (oAway) oPreview.value?.cloneLive(oLayer, oPass, oAway, aInto)
+  else oPreview.value?.drawLive({ mark: { kind: 'line', brush: 'pen', points: oPass.points.map((fValue, i) => (i % 2 ? fValue / oLayer.ratio : fValue)), size: oPass.size, colour: '#ff4fa8', opacity: 55 }, above: oLayer.id, into: aInto, opacity: 1, blend: 'normal' })
+}
+function moveErase(oDoing: Act & { kind: 'erase' }, oEvent: PointerEvent): void {
+  if (oDoing.sets) return
+  const { layer: oLayer, grid: oGrid, pass: oPass, away: oAway } = oDoing
+  for (const oPoint of pointsOf(oEvent)) {
+    const { x, y } = onLayer(oLayer, spotOf(oPoint))
+    if (Math.hypot(x - oPass.points.at(-2)!, (y - oPass.points.at(-1)!) / oLayer.ratio) * unitOn(oGrid) > 1.5) oPass.points.push(Number(x.toFixed(5)), Number(y.toFixed(5)))
+  }
+  if (oAway) oSource.value = { x: oPass.points.at(-2)! - oAway.x, y: oPass.points.at(-1)! - oAway.y }
+  showErase(oDoing)
+}
+function endErase(oDoing: Act & { kind: 'erase' }): void {
+  const { layer: oLayer, pass: oPass, away: oAway, sets: bSets } = oDoing
+  const [x, y] = oPass.points
+  if (bSets) {
+    oDesk.erase.origin = oSource.value = { x, y }
+    return
+  }
+  showErase(oDoing)
+  if (oAway) {
+    oDesk.erase.away = oAway
+    void copyOver(oSession, oDesk, oPreview.value, oLayer.id, oPass, oAway)
+  } else void takeAway(oSession, oDesk, oPreview.value, oLayer, oPass)
+}
+/** Where it is being copied from, in fractions of the photo. */
+const oSource = ref<Spot | null>(null)
+watch(() => oDesk.erase.origin, (oSpot) => (oSource.value = oSpot))
+const oCross = computed(() => {
+  const oLayer = photoIn(oSession.doc.value, layer.value)
+  if (!bErase.value || oDesk.erase.way !== 'clone' || !oSource.value || !oLayer) return null
+  return toStage(oCamera.value, oSession.doc.value, follow(ontoDoc(standOf(oLayer, fAspect.value), fAspect.value), oSource.value.x, oSource.value.y))
+})
+
 const movable = (): Placed | null => (oFramed.value && !oFramed.value.locked ? oFramed.value : null)
 
 function down(oEvent: PointerEvent): void {
@@ -312,6 +372,7 @@ function actOfOne(oEvent: PointerEvent, oSpot: Spot): Act {
     const { x, y } = onMask(layer.value, oSpot)
     return { kind: 'stroke', layer: layer.value, mask: oMask, stroke: { points: [x, y], size: oDesk.brush.size / fLayerWide.value, soft: oDesk.brush.soft / 100, shows: oDesk.brush.kind === 'show' } }
   }
+  if (bErase.value) return startErase(oSpot)
   const oLayer = movable()
   if (bDraw.value && !(oLayer && (isOn(oLayer, oSpot, 12) || (oEvent.target as HTMLElement).dataset.corner))) return startInk(oEvent, oSpot)
   if (!oLayer) return oPan
@@ -360,6 +421,7 @@ function move(oEvent: PointerEvent): void {
   if (oAct.kind === 'pick') sample(oSpot)
   else if (oAct.kind === 'ink' || oAct.kind === 'rub') moveInk(oAct, oEvent)
   else if (oAct.kind === 'cover') moveCover(oAct, oEvent)
+  else if (oAct.kind === 'erase') moveErase(oAct, oEvent)
   else if (oAct.kind === 'pan') {
     if (bFitted.value && !oDesk.wide && !bSpace) return
     bFitted.value = false
@@ -411,7 +473,7 @@ function move(oEvent: PointerEvent): void {
 /** A second finger says that it was not a stroke: what little there was goes away. */
 function leaveStroke(): void {
   if (oAct.kind === 'stroke' && oAct.stroke.points.length > 2) oPreview.value?.spoil(oAct.layer.id)
-  else if (oAct.kind === 'ink') oPreview.value?.drawLive(null)
+  else if (oAct.kind === 'ink' || oAct.kind === 'erase') oPreview.value?.drawLive(null)
   else if (oAct.kind === 'rub') oPreview.value?.spoilInk(oAct.layer.id)
   else if (oAct.kind === 'cover' && oTouch.moved && oAct.layer) {
     oPreview.value?.spoil(oAct.layer.id)
@@ -427,9 +489,10 @@ function up(oEvent: PointerEvent): void {
     oAct = { kind: 'rest' }
     return
   }
-  if (oAct.kind === 'ink' || oAct.kind === 'rub' || oAct.kind === 'cover') {
+  if (oAct.kind === 'ink' || oAct.kind === 'rub' || oAct.kind === 'cover' || oAct.kind === 'erase') {
     const oDone = oAct
     if (bCancelled) leaveStroke()
+    else if (oDone.kind === 'erase') endErase(oDone)
     else if (oDone.kind === 'ink') endInk(oDone, oTouch.moved, spotOf(oEvent), oEvent.timeStamp)
     else if (oDone.kind === 'cover') endCover(oDone)
     else oSession.edit(changeLayer(oSession.doc.value, oDone.layer.id, redraw(oDone.layer, [...oDone.layer.marks, oDone.mark], oSession.doc.value)), 'Borrar con la goma')
@@ -562,7 +625,7 @@ watch([() => original, bMask, () => oDesk.brush.veil, () => oSession.selected.va
   oPreview.value.paintSoon()
 })
 // While its size is being changed, the brush is shown in the middle
-watch(() => [oDesk.brush.size, oDesk.brush.soft, ...Object.values(oDesk.ink.sizes)], () => fTip.value && Object.assign(oTip, { x: oStage.value.w / 2, y: oStage.value.h / 2, seen: true }))
+watch(() => [oDesk.brush.size, oDesk.brush.soft, ...Object.values(oDesk.ink.sizes), oDesk.erase.size], () => fTip.value && Object.assign(oTip, { x: oStage.value.w / 2, y: oStage.value.h / 2, seen: true }))
 watch([bMask, () => oDesk.ink.view, bDraw], () => (oTip.seen = false))
 
 const sWhat = computed(() => (oFramed.value?.kind === 'sticker' ? 'sticker' : 'texto'))
@@ -620,6 +683,8 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
         </button>
       </template>
       <span v-if="fTip && oTip.seen" class="tip" aria-hidden="true" :style="{ width: `${fTip}px`, height: `${fTip}px`, transform: `translate(${oTip.x}px, ${oTip.y}px) translate(-50%, -50%)` }" />
+      <p v-if="oDesk.erase.busy && oDesk.erase.way === 'fill'" class="ask" role="status">Rellenando…</p>
+      <svg v-if="oCross" class="lines" aria-hidden="true" :width="oStage.w" :height="oStage.h"><g :transform="`translate(${oCross.x} ${oCross.y})`"><path d="M-13 0h26M0 -13v26" class="under" /><path d="M-13 0h26M0 -13v26" class="over" /></g></svg>
       <template v-if="oDesk.picking">
         <p v-if="!oLoupe.seen" class="ask" role="status">Toca la foto y arrastra para coger un color</p>
         <div v-show="oLoupe.seen" class="loupe" aria-hidden="true" :style="{ borderColor: oLoupe.colour, transform: `translate(${oLoupe.x}px, ${oLoupe.y}px) translate(-50%, ${oLoupe.y > 130 ? '-128px' : '40px'})` }"><canvas ref="glass" width="11" height="11" /></div>
@@ -638,6 +703,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 polygon { fill: none; stroke: var(--accent); stroke-width: 2; }
 polygon.still { stroke: #d0d0d0; stroke-dasharray: 7 6; }
 line { stroke: var(--accent); stroke-width: 1.5; }
+.under { stroke: #1a1a1a; stroke-width: 5; stroke-linecap: round; }
+.over { stroke: #fff; stroke-width: 2.5; stroke-linecap: round; }
 circle { fill: #1e1e1e; stroke: var(--accent); stroke-width: 2.5; }
 circle.full { fill: #fff; }
 .corner { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; cursor: nwse-resize; }

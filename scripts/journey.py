@@ -256,6 +256,30 @@ with sync_playwright() as p:
     touch('touchEnd')
     shot('3-dibujo')
 
+    # Something is taken away from the photo, tried in another way, and a part of it is copied onto another
+    def settled():
+        oPage.wait_for_timeout(150)
+        expect(oPage.locator('.stage .ask')).to_have_count(0)
+        expect(oErase.get_by_role('button', name='Quitar todos los arreglos')).to_be_enabled()
+
+    oPage.get_by_role('button', name='Borrador').click()
+    oErase = oPage.locator('.erase')
+    oWith = look()
+    drag(fX - 60, fY + 190, fX + 40, fY + 195)
+    settled()
+    oBox = ImageChops.difference(oWith, look()).point(lambda i: 255 if i > 12 else 0).getbbox()
+    assert oBox and oBox[1] > oWith.height * 0.6, f'Nothing has been taken away from the photo, or not where the finger was: {oBox}'
+    oErase.get_by_role('button', name='Probar otro relleno').click()
+    settled()
+    shot('3-borrador')
+    oErase.get_by_role('tab', name='Clonar').click()
+    oPage.mouse.click(fX - 90, fY - 190)
+    expect(oErase).to_contain_text('La cruz marca')
+    drag(fX + 60, fY + 185, fX + 110, fY + 185)
+    drag(fX + 60, fY + 195, fX + 110, fY + 195)
+    settled()
+    shot('3-clonar')
+
     # A sticker: surrounded loosely, its edge is found, something is taken off and it is put with its outline
     oPage.get_by_role('button', name='Stickers').click()
     with oPage.expect_file_chooser() as oChooser:
@@ -351,7 +375,7 @@ with sync_playwright() as p:
 
     # What is kept says nothing to whoever looks at it from outside
     mKept = oPage.evaluate(KEPT)
-    assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 5, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
+    assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 9, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
     assert mKept['readable'] is False, 'The key can be taken out'
     for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone', 'Prueba', 'Cartel', 'Hola', 'wOF2'):
         assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures', 'filters', 'styles', 'fonts')), sClue

@@ -3,7 +3,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { filterById } from '../engine/filters'
 import { isPlain, type Blend } from '../engine/recipe'
-import { addLayer, adjustLayer, aspectOf, BLEND_LIST, BLEND_TEXT, changeLayer, copyOf, coverWidth, freeName, heightOf, isPlaced, KIND_TEXT, moveLayer, removeLayer, takesLight, type Layer, type Place } from '../project/model'
+import { addLayer, adjustLayer, aspectOf, BLEND_LIST, BLEND_TEXT, changeLayer, copyOf, coverWidth, faceOf, freeName, heightOf, isPlaced, KIND_TEXT, moveLayer, removeLayer, takesLight, type Layer, type PhotoLayer, type Place } from '../project/model'
 import { shapeOf } from '../ink/ink'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
@@ -35,20 +35,21 @@ const change = (oOne: Layer, oChange: Parameters<typeof changeLayer>[2], sLabel:
 
 // Small pictures of each photo, made once
 watch(
-  () => doc.value.layers.map((oOne) => (oOne.kind === 'photo' ? oOne.picture : oOne.kind === 'sticker' ? oOne.cut : '')).join(),
+  () => doc.value.layers.map((oOne) => (oOne.kind === 'photo' ? faceOf(oOne) : oOne.kind === 'sticker' ? oOne.cut : '')).join(),
   () => {
     for (const oOne of doc.value.layers) {
-      if (oOne.kind === 'photo') void picture(oOne.picture)
+      if (oOne.kind === 'photo') void picture(oOne)
       else if (oOne.kind === 'sticker' && !mThumbs[oOne.cut]) void oPreview.value?.stickerThumb(oOne).then((sThumb) => (mThumbs[oOne.cut] = sThumb), () => {})
     }
   },
   { immediate: true },
 )
-const thumbOf = (oOne: Layer): string | undefined => mThumbs[oOne.kind === 'photo' ? oOne.picture : oOne.kind === 'sticker' ? oOne.cut : '']
-async function picture(sPicture: string): Promise<void> {
-  if (mThumbs[sPicture]) return
-  const sThumb = await oPreview.value?.thumbOf(sPicture)
-  if (sThumb) mThumbs[sPicture] = sThumb
+// While the one of a photo that has just been put right is being made, the one of the photo as it was
+const thumbOf = (oOne: Layer): string | undefined => (oOne.kind === 'photo' ? (mThumbs[faceOf(oOne)] ?? mThumbs[oOne.picture]) : oOne.kind === 'sticker' ? mThumbs[oOne.cut] : undefined)
+async function picture(oOne: PhotoLayer): Promise<void> {
+  if (mThumbs[faceOf(oOne)]) return
+  const sThumb = await oPreview.value?.thumbOf(oOne)
+  if (sThumb) mThumbs[faceOf(oOne)] = sThumb
 }
 
 // ---- Order -------------------------------------------------------------------------------------

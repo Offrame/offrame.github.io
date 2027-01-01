@@ -2,7 +2,9 @@
 
 import type { PhotoOutput } from '../engine/export-photo'
 import { isLively } from '../engine/colour'
+import type { OpenFix } from '../fill/patch'
 import { readFacts, type Facts } from './facts'
+import type { Fix } from './model'
 import { getPicture, putPicture } from './vault'
 
 export interface PictureNote {
@@ -48,6 +50,9 @@ export async function openPhoto(sId: string): Promise<ImageBitmap> {
   if (!oKept) throw new Error('Falta una de las fotos de este proyecto.')
   return createImageBitmap(new Blob([oKept.bytes], { type: oKept.note.type }))
 }
+/** Everything that was put right in a photo, ready to be painted on it. */
+export const openFixes = (aFixes: Fix[] = []): Promise<OpenFix[]> => Promise.all(aFixes.map(async ({ picture: sPicture, box: oBox }) => ({ image: await openPhoto(sPicture), box: oBox })))
+export const closeFixes = (aFixes: OpenFix[]): void => aFixes.forEach(({ image: oImage }) => oImage.close())
 export const notesOf = async (sId: string): Promise<PictureNote | null> => (await getPicture<PictureNote>(sId))?.note ?? null
 
 const ENDINGS: Record<PhotoOutput['type'], string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }

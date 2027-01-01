@@ -4,6 +4,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.7', what: ['Borrador: pinta encima de lo que sobra y se rellena con lo de alrededor, sin IA', 'Si no te gusta el relleno, prueba otro', 'Clonar: copia una parte de la foto en otro sitio', 'La foto original no se toca: los arreglos se quitan cuando quieras'] },
   { name: '0.6', what: ['Stickers: rodea algo con el dedo y se recorta solo por su borde, sin IA', 'Contorno y sombra alrededor del recorte', 'Si lo recortas de la misma foto, queda encima de donde estaba: puedes meter un texto detrás'] },
   { name: '0.5', what: ['Dibujar: ocho pinceles y una goma que solo borra lo dibujado', 'Flechas, cuadros, círculos, bocadillos y más formas', 'Censura con mosaico, desenfoque o bloque, a pincel o por zonas'] },
   { name: '0.4', what: ['Texto: 40 fuentes y las tuyas, 20 estilos y los que guardes', 'Cada palabra puede tener su fuente, su color y su tamaño', 'Contornos, sombra, volumen, brillo, fondo, curva y relleno con degradado o con una foto', 'Coger colores de la foto', 'Poner el texto detrás de lo que quieras'] },

@@ -1,6 +1,7 @@
 /* Full size export, one layer at a time. Only the page being built and the layer in hand are in
    memory, so a project with thirty layers needs the same as one with two. */
 
+import { drawFixed, type OpenFix } from '../fill/patch'
 import { penOf } from './colour'
 import { intoLayer, seenThrough, tilesFor, WHOLE } from './recipe'
 import { reachAround, smallSize, type Around, type Look, type Renderer } from './renderer'
@@ -12,6 +13,8 @@ export interface SourceLayer {
   /** Opened when its turn comes and closed straight after. What is painted, and not opened, is done as wide as it will
       be seen. Without it, the layer changes what is under it. */
   open?: (iWide: number) => Promise<Whole>
+  /** What was put right in it, which goes on top of each piece. */
+  fixes?: () => Promise<OpenFix[]>
   /** Paints the mask at the size that is asked for. One that is of the page does not go with the layer. */
   mask?: { paint: (iLongest: number) => OffscreenCanvas; inverse: boolean; page?: boolean }
   look: Look
@@ -30,10 +33,10 @@ export const release = (...aCanvases: (OffscreenCanvas | HTMLCanvasElement)[]): 
 const shut = (oPicture?: Whole): void => (oPicture && 'close' in oPicture ? oPicture.close() : oPicture && release(oPicture))
 
 /** What surrounds each point of a whole picture, whatever its size. */
-export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas, fReach = 1): Around {
+export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas, fReach = 1, aFixes: OpenFix[] = []): Around {
   const { w: iWide, h: iHigh } = smallSize(oPicture.width, oPicture.height)
   const oSmall = new OffscreenCanvas(iWide, iHigh)
-  penOf(oSmall, oRenderer.wide).drawImage(oPicture, 0, 0, iWide, iHigh)
+  drawFixed(penOf(oSmall, oRenderer.wide), oPicture, aFixes, { x: 0, y: 0, w: oPicture.width, h: oPicture.height }, iWide, iHigh)
   const oTexture = oRenderer.upload(oSmall)
   const oAround = oRenderer.around(oTexture, iWide, iHigh, fReach)
   oRenderer.forget(oTexture)
@@ -63,8 +66,9 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
     const oPath = intoLayer(oLayer.look, fAspect)
     const oWide = { w: oBox.w * oSize.w, h: oBox.h * oSize.h }
     const oPicture = await oLayer.open?.(Math.ceil(oWide.w))
+    const aFixes = (await oLayer.fixes?.()) ?? []
     const fReach = reachAround(oLayer.look)
-    const oAround = fReach ? aroundOf(oRenderer, oPicture ?? oPage, fReach) : undefined
+    const oAround = fReach ? aroundOf(oRenderer, oPicture ?? oPage, fReach, aFixes) : undefined
     const oMaskSheet = oLayer.mask?.paint(Math.min(MASK_SIDE, oLayer.mask.page ? iLongest : Math.ceil(Math.max(oWide.w, oWide.h))))
     const oMask = oMaskSheet && { texture: oRenderer.upload(oMaskSheet), inverse: oLayer.mask!.inverse, page: oLayer.mask!.page }
     if (oMaskSheet) release(oMaskSheet)
@@ -82,7 +86,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
       const oView = { x: iLeft / oSize.w, y: iTop / oSize.h, w: iWide / oSize.w, h: iHigh / oSize.h }
       const oSeen = seenThrough(oPath, oView)
       if (oSeen) {
-        const oPart = oPicture ? cut(oPicture, oSeen, fShrink, reachOf(oTone), oPiece, oRenderer.wide) : WHOLE
+        const oPart = oPicture ? cut(oPicture, aFixes, oSeen, fShrink, reachOf(oTone), oPiece, oRenderer.wide) : WHOLE
         if (oPicture) oTexture = oRenderer.upload(oPiece, oTexture)
         oBack.width = iWide
         oBack.height = iHigh
@@ -101,6 +105,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
       oPage = oNext
     }
     shut(oPicture)
+    aFixes.forEach(({ image: oImage }) => oImage.close())
     oRenderer.forget(oMask?.texture)
     oRenderer.forgetAround(oAround)
   }
@@ -113,7 +118,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
 }
 /** Puts in `oPiece` what is seen of a picture, in whole pixels and with enough around it for two pieces side by side
     to meet without a seam. Says which part of the picture it is. */
-function cut(oPicture: Whole, oSeen: { x: number; y: number; w: number; h: number }, fShrink: number, fReach: number, oPiece: OffscreenCanvas, bWide: boolean): { x: number; y: number; w: number; h: number } {
+function cut(oPicture: Whole, aFixes: OpenFix[], oSeen: { x: number; y: number; w: number; h: number }, fShrink: number, fReach: number, oPiece: OffscreenCanvas, bWide: boolean): { x: number; y: number; w: number; h: number } {
   const iPad = Math.ceil(2 / fShrink + fReach * Math.max(oPicture.width, oPicture.height))
   const iLeft = Math.max(0, Math.floor(oSeen.x * oPicture.width) - iPad)
   const iTop = Math.max(0, Math.floor(oSeen.y * oPicture.height) - iPad)
@@ -123,7 +128,7 @@ function cut(oPicture: Whole, oSeen: { x: number; y: number; w: number; h: numbe
   const fScale = Math.min(fShrink, MASK_SIDE / Math.max(iWide, iHigh))
   oPiece.width = Math.max(1, Math.round(iWide * fScale))
   oPiece.height = Math.max(1, Math.round(iHigh * fScale))
-  penOf(oPiece, bWide).drawImage(oPicture, iLeft, iTop, iWide, iHigh, 0, 0, oPiece.width, oPiece.height)
+  drawFixed(penOf(oPiece, bWide), oPicture, aFixes, { x: iLeft, y: iTop, w: iWide, h: iHigh }, oPiece.width, oPiece.height)
   return { x: iLeft / oPicture.width, y: iTop / oPicture.height, w: iWide / oPicture.width, h: iHigh / oPicture.height }
 }
 
