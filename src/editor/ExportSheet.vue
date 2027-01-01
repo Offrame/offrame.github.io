@@ -2,28 +2,19 @@
 /* The photo is made while the person is choosing. That way the weight that is shown is the real one and, when they
    press, it is already there: phones only let a photo be saved right after a touch. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { paintBack } from '../collage/back'
-import { lookIn } from '../collage/collage'
 import { composePhoto, release, type PhotoType } from '../engine/export-photo'
-import { exportPsd, psdSize, type NamedLayer } from '../engine/export-psd'
-import { maskSheet } from '../engine/mask'
-import { WHOLE } from '../engine/recipe'
+import { exportPsd, psdSize } from '../engine/export-psd'
 import { Renderer } from '../engine/renderer'
-import { SILENT } from '../engine/tone'
 import { handOver } from '../lib/handover'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
-import { paintInk } from '../ink/paint'
-import { aspectOf, isWide, masksPage, picturesIn, sheetRatio, type Doc, type StickerLayer, type TextLayer } from '../project/model'
-import { fileName, notesOf, openFixes, openPhoto } from '../project/photos'
+import { isWide } from '../project/model'
+import { fileName, notesOf } from '../project/photos'
 import { listProjects } from '../project/session'
+import { sourcesOf } from '../project/sources'
 import { keepAsTemplate } from '../project/templates'
-import { paintSticker } from '../sticker/sticker'
-import { openFonts } from '../text/fonts'
-import { paintText } from '../text/paint'
 import Dialog from '../ui/Dialog.vue'
 import { say, sayError } from '../ui/notice'
 import { useSession } from './desk'
-import { fillingFrom } from './preview'
 
 const emit = defineEmits<{ close: [] }>()
 const oSession = useSession()
@@ -63,44 +54,6 @@ const bWebp = ref(true)
 const fDone = ref(0)
 const oReady = shallowRef<File | null>(null)
 const sFailed = ref('')
-
-const sourcesOf = (oDoc: Doc, bAll = false): NamedLayer[] => [
-  ...(oDoc.back ? [{ name: 'Fondo', hidden: false, look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT }, open: () => backOf(oDoc) } satisfies NamedLayer] : []),
-  ...oDoc.layers
-    .filter((oLayer) => bAll || (!oLayer.hidden && oLayer.opacity))
-    .map((oLayer): NamedLayer => ({
-      name: oLayer.name,
-      hidden: oLayer.hidden,
-      look: lookIn(oDoc, oLayer),
-      open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : oLayer.kind === 'text' ? (iWide) => textAt(oLayer, iWide, isWide(oDoc)) : oLayer.kind === 'draw' ? async (iWide) => paintInk(oLayer.marks, oLayer.frame, iWide, isWide(oDoc)) : oLayer.kind === 'sticker' ? (iWide) => stickerAt(oLayer, iWide, isWide(oDoc)) : undefined,
-      fixes: oLayer.kind === 'photo' && oLayer.fixes?.length ? () => openFixes(oLayer.fixes) : undefined,
-      mask: oLayer.mask && { paint: (iLongest) => maskSheet(oLayer.mask!, sheetRatio(oLayer, oDoc), iLongest), inverse: oLayer.mask.inverse, page: masksPage(oLayer) },
-    })),
-]
-async function backOf({ back: oBack, ...oDoc }: Doc): Promise<HTMLCanvasElement> {
-  const oPhoto = oBack!.kind === 'soft' ? await openPhoto(oBack!.picture) : undefined
-  const oSheet = paintBack(oBack!, aspectOf(oDoc), isWide(oDoc), oPhoto)
-  oPhoto?.close()
-  return oSheet
-}
-/** A text is not enlarged from what is seen: it is painted again at the size of the photo. */
-async function textAt(oLayer: TextLayer, iWide: number, bWide: boolean): Promise<HTMLCanvasElement> {
-  await openFonts(oLayer.text)
-  const [sFilling] = picturesIn(oLayer)
-  const oFilling = sFilling ? await fillingFrom(sFilling, Math.min(4096, iWide), bWide) : undefined
-  const oSheet = paintText(oLayer.text, iWide, bWide, oFilling)
-  if (oFilling) release(oFilling)
-  return oSheet
-}
-
-async function stickerAt(oLayer: StickerLayer, iWide: number, bWide: boolean): Promise<HTMLCanvasElement> {
-  const oCut = await openPhoto(oLayer.cut)
-  const oPhoto = await openPhoto(oLayer.picture)
-  const oSheet = paintSticker(oLayer, oPhoto, oLayer.part, oCut, iWide, bWide)
-  oPhoto.close()
-  oCut.close()
-  return oSheet
-}
 
 async function makePsd(iMine: number): Promise<void> {
   oStop.abort()

@@ -23,7 +23,16 @@ export interface PsdLayer {
   /** Red, green, blue and how much of it there is, each one already packed. */
   planes: Packed[]
   mask?: { area: Area; plane: Packed }
+  /** It is not a layer, but where a group begins or ends. Its end goes first, because the pile is written from the bottom. */
+  edge?: 'folder' | 'end'
 }
+const NOWHERE: Area = { left: 0, top: 0, right: 0, bottom: 0 }
+const NOTHING: Packed = { size: 2, blob: new Blob([new Uint8Array(2)]) }
+/** What goes around the layers of a group. */
+export const edgeOf = (sEdge: 'folder' | 'end', oGroup: { name: string; opacity: number; hidden: boolean }): PsdLayer => ({
+  ...(sEdge === 'end' ? { name: '</Layer group>', opacity: 1, hidden: false } : { name: oGroup.name, opacity: oGroup.opacity, hidden: oGroup.hidden }),
+  blend: 'normal', area: NOWHERE, planes: [NOTHING, NOTHING, NOTHING, NOTHING], edge: sEdge,
+})
 export interface Packed {
   size: number
   blob: Blob
@@ -158,7 +167,7 @@ export async function profileOf(): Promise<Uint8Array | null> {
 }
 
 const areaBytes = (oTo: Writer, { top: iTop, left: iLeft, bottom: iBottom, right: iRight }: Area): Writer => oTo.long(iTop).long(iLeft).long(iBottom).long(iRight)
-function recordOf({ name: sName, opacity: fOpacity, blend: sBlend, hidden: bHidden, area: oArea, planes: aPlanes, mask: oMask }: PsdLayer): Writer {
+function recordOf({ name: sName, opacity: fOpacity, blend: sBlend, hidden: bHidden, area: oArea, planes: aPlanes, mask: oMask, edge: sEdge }: PsdLayer): Writer {
   const oRecord = areaBytes(new Writer(), oArea).short(aPlanes.length + (oMask ? 1 : 0))
   // How much there is of it goes first, and then its colours
   oRecord.short(-1).long(aPlanes[3].size)
@@ -177,6 +186,8 @@ function recordOf({ name: sName, opacity: fOpacity, blend: sBlend, hidden: bHidd
   for (const iLetter of aLetters) oName.short(iLetter)
   oName.even(4)
   oMore.word('8BIM').word('luni').long(oName.size).add(oName)
+  // What is in a group is mixed with what is under it, as if there were no group
+  if (sEdge) oMore.word('8BIM').word('lsct').long(12).long(sEdge === 'folder' ? 1 : 3).word('8BIM').word('pass')
   return oRecord.long(oMore.size).add(oMore)
 }
 

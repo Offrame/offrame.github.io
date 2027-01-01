@@ -70,6 +70,17 @@ interface LayerBase {
   recipe: Recipe
   filter?: Worn
   mask?: Mask
+  /** The group that it is in. All of those of a group are together in the pile. */
+  group?: string
+}
+/** Layers that are hidden, held still and faded at once. */
+export interface Group {
+  id: string
+  name: string
+  hidden: boolean
+  locked: boolean
+  /** From 0 to 100. */
+  opacity: number
 }
 /** A piece that goes on top of a photo, and the part of it that it takes up. */
 export interface Fix {
@@ -147,6 +158,7 @@ export interface Doc {
   grid?: Grid
   /** From back to front. */
   layers: Layer[]
+  groups?: Group[]
 }
 
 export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', text: 'Texto', draw: 'Dibujo', sticker: 'Sticker', adjust: 'Ajuste' }
@@ -237,22 +249,24 @@ export const changeLayer = (oDoc: Doc, sId: string, oChange: Partial<LayerBase> 
 export function addLayer(oDoc: Doc, oLayer: Layer, sAbove?: string): Doc {
   const iAt = oDoc.layers.findIndex(({ id: sId }) => sId === sAbove)
   const aLayers = [...oDoc.layers]
-  aLayers.splice(iAt < 0 ? aLayers.length : iAt + 1, 0, oLayer)
+  // On top of one that is in a group, it is in that group too
+  const sGroup = oDoc.layers[iAt]?.group
+  aLayers.splice(iAt < 0 ? aLayers.length : iAt + 1, 0, sGroup && !(oLayer.kind === 'photo' && oLayer.cell) ? { ...oLayer, group: sGroup } : oLayer)
   return { ...oDoc, layers: aLayers }
 }
-export const removeLayer = (oDoc: Doc, sId: string): Doc => ({ ...oDoc, layers: oDoc.layers.filter((oLayer) => oLayer.id !== sId) })
-export function moveLayer(oDoc: Doc, sId: string, iTo: number): Doc {
-  const iFrom = oDoc.layers.findIndex((oLayer) => oLayer.id === sId)
-  const iGoal = Math.max(0, Math.min(oDoc.layers.length - 1, iTo))
-  if (iFrom < 0 || iFrom === iGoal) return oDoc
-  const aLayers = [...oDoc.layers]
-  aLayers.splice(iGoal, 0, ...aLayers.splice(iFrom, 1))
-  return { ...oDoc, layers: aLayers }
+export const removeLayer = (oDoc: Doc, sId: string): Doc => tidy({ ...oDoc, layers: oDoc.layers.filter((oLayer) => oLayer.id !== sId) })
+/** Groups that nobody is in any more go away. */
+export function tidy(oDoc: Doc): Doc {
+  const aLeft = oDoc.groups?.filter(({ id: sId }) => oDoc.layers.some(({ group: sGroup }) => sGroup === sId))
+  if (!aLeft || aLeft.length === oDoc.groups!.length) return oDoc
+  const { groups: _, ...oRest } = oDoc
+  return aLeft.length ? { ...oRest, groups: aLeft } : oRest
 }
 export function copyOf(oLayer: Layer): Layer {
   const oCopy = { ...oLayer, id: newId(), name: `${oLayer.name.replace(/ copia( \d+)?$/, '')} copia`, locked: false }
   // Two photos do not fit in one cell: the copy is a photo on top of the page
   if (oCopy.kind === 'photo') delete oCopy.cell
+  delete oCopy.group
   // A little to one side, so that it can be seen that there are two
   return isPlaced(oCopy) && oCopy.place.w < 1 ? { ...oCopy, place: { ...oCopy.place, x: oCopy.place.x + 0.03, y: oCopy.place.y + 0.03 } } : oCopy
 }

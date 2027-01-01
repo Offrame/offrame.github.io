@@ -5,7 +5,7 @@ import { roomOf } from '../collage/collage'
 import { drawFixed, type OpenFix } from '../fill/patch'
 import { penOf } from './colour'
 import { intoLayer, overlap, seenThrough, tilesFor, WHOLE } from './recipe'
-import { reachAround, smallSize, type Around, type Look, type Renderer } from './renderer'
+import { reachAround, smallSize, type Around, type Faded, type Look, type Renderer } from './renderer'
 import { reachOf } from './tone'
 
 /** A picture that is whole in memory: a photo that was opened, or a sheet that was painted. */
@@ -19,6 +19,7 @@ export interface SourceLayer {
   /** Paints the mask at the size that is asked for. One that is of the page does not go with the layer. */
   mask?: { paint: (iLongest: number) => OffscreenCanvas; inverse: boolean; page?: boolean }
   look: Look
+  faded?: Faded
 }
 export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp'
 export interface PhotoOutput {
@@ -45,6 +46,26 @@ export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas,
   return oAround
 }
 
+/** A page that is to be changed, as it is now. */
+export function pageAgain(oPage: OffscreenCanvas, bWide: boolean): OffscreenCanvas {
+  const oCopy = new OffscreenCanvas(oPage.width, oPage.height)
+  penOf(oCopy, bWide).drawImage(oPage, 0, 0)
+  return oCopy
+}
+/** Of what a group has done to the page, only a part is left: the rest is what there was before it. */
+export function fadeBack(oPage: OffscreenCanvas, oWas: OffscreenCanvas, fShare: number, bWide: boolean): void {
+  const oPen = penOf(oPage, bWide)
+  oPen.save()
+  oPen.setTransform(1, 0, 0, 1, 0, 0)
+  oPen.globalCompositeOperation = 'destination-in'
+  oPen.fillStyle = `rgb(0 0 0 / ${fShare})`
+  oPen.fillRect(0, 0, oPage.width, oPage.height)
+  oPen.globalCompositeOperation = 'lighter'
+  oPen.globalAlpha = 1 - fShare
+  oPen.drawImage(oWas, 0, 0)
+  oPen.restore()
+  release(oWas)
+}
 /** Builds the whole picture. `sPaper` is the colour behind it; without one, what is see-through stays so. With a page that
     is already begun, it goes on from it. */
 export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], oSize: { w: number; h: number }, sPaper?: string, onProgress: (fDone: number) => void = () => {}, oStop?: AbortSignal, iSide = TILE, oStart?: OffscreenCanvas): Promise<OffscreenCanvas> {
@@ -61,9 +82,16 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
   const oPiece = new OffscreenCanvas(1, 1)
   let oTexture: WebGLTexture | undefined
   let iDone = 0
+  let oFaded: { by: Faded; was: OffscreenCanvas } | undefined
 
-  for (const oLayer of aLayers) {
+  for (const oLayer of [...aLayers, undefined]) {
     oStop?.throwIfAborted()
+    if (oFaded && oLayer?.faded?.id !== oFaded.by.id) {
+      fadeBack(oPage, oFaded.was, oFaded.by.share, oRenderer.wide)
+      oFaded = undefined
+    }
+    if (!oLayer) break
+    if (oLayer.faded && !oFaded) oFaded = { by: oLayer.faded, was: pageAgain(oPage, oRenderer.wide) }
     const { tone: oTone, box: oBox } = oLayer.look
     const oPath = intoLayer(oLayer.look, fAspect)
     const oRoom = roomOf(oLayer.look, fAspect)
@@ -117,7 +145,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
   oRenderer.forget(oTexture)
   oRenderer.resize(1, 1)
   release(oBack, oPiece)
-  if (oStop?.aborted) release(oPage)
+  if (oStop?.aborted) release(oPage, ...(oFaded ? [oFaded.was] : []))
   oStop?.throwIfAborted()
   return oPage
 }

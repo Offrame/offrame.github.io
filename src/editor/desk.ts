@@ -9,6 +9,7 @@ import { hasCurve, PLAIN, type Box, type Spot, type Curve, type Dial, type Recip
 import type { IconName } from '../ui/icons'
 import type { Crop } from '../project/crop'
 import type { Pass } from '../fill/patch'
+import { isOut, isStill } from '../project/groups'
 import type { AdjustLayer, Doc, DrawLayer, Fix, Layer, PhotoLayer } from '../project/model'
 import type { Session } from '../project/session'
 import type { Stretch } from '../text/spans'
@@ -157,6 +158,10 @@ export interface Desk {
   /** What is being cropped, while it is being decided. */
   crop: Crop | null
   apart: boolean
+  /** The group whose layers are in sight. */
+  unfolded: string
+  /** The layers that are being chosen to go together, while they are. */
+  gather: string[] | null
   /** On a wide screen the layers are always in sight. */
   wide: boolean
   brush: { kind: 'hide' | 'show' | 'ramp'; size: number; soft: number; veil: boolean }
@@ -166,7 +171,7 @@ const DESK: InjectionKey<Desk> = Symbol('desk')
 const PREVIEW: InjectionKey<ShallowRef<Preview | null>> = Symbol('preview')
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: oSession.doc.value.grid ? 'grid' : 'adjust', gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: oSession.doc.value.grid ? 'grid' : 'adjust', gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, unfolded: '', gather: null, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -187,7 +192,7 @@ export const isErasing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool =
 /** One finger moves the photos of a collage inside their cells, and the borders between them. */
 export const isSharing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'grid'
 /** The photo that is put right: the one in hand or, if it is another thing, the first one. One that does not move can be put right all the same. */
-export const photoIn = (oDoc: Doc, oLayer?: Layer): PhotoLayer | undefined => [oLayer, ...oDoc.layers].find((oOne): oOne is PhotoLayer => oOne?.kind === 'photo' && !oOne.hidden)
+export const photoIn = (oDoc: Doc, oLayer?: Layer): PhotoLayer | undefined => [oLayer, ...oDoc.layers].find((oOne): oOne is PhotoLayer => oOne?.kind === 'photo' && !isOut(oDoc, oOne))
 /** A layer can be moved while the layers, or its text, are in hand, and not while what hides it is being painted. While
     drawing, only a shape can: to draw on top of something is not to move it. */
 export function canMove(oDesk: Desk, oLayer?: Layer): boolean {
@@ -203,11 +208,11 @@ export const isCropping = (oDesk: Desk): boolean => !!oDesk.crop
 /** The drawing that goes on growing: the one in hand or, if it is another thing, the one that is on top of everything.
     To rub out, any that can be seen will do. */
 export function drawingIn(oDesk: Desk, oDoc: Doc, oLayer?: Layer, bRub = false): DrawLayer | undefined {
-  const isGood = (oOne?: Layer): oOne is DrawLayer => oOne?.kind === 'draw' && !oOne.hidden && !oOne.locked && (bRub || (!shapeOf(oOne) && canGrow(oOne)))
+  const isGood = (oOne?: Layer): oOne is DrawLayer => oOne?.kind === 'draw' && !isOut(oDoc, oOne) && !isStill(oDoc, oOne) && (bRub || (!shapeOf(oOne) && canGrow(oOne)))
   if (!bRub && oDesk.ink.fresh) return undefined
   if (isGood(oLayer)) return oLayer
   const oTop = bRub ? oDoc.layers.findLast(isGood) : oDoc.layers.at(-1)
   return isGood(oTop) ? oTop : undefined
 }
 /** The layer that covers in the way that is chosen, if there is one. */
-export const coverIn = (oDesk: Desk, oDoc: Doc): AdjustLayer | undefined => oDoc.layers.findLast((oLayer): oLayer is AdjustLayer => oLayer.kind === 'adjust' && oLayer.cover?.kind === oDesk.ink.cover && !oLayer.locked && !oLayer.hidden)
+export const coverIn = (oDesk: Desk, oDoc: Doc): AdjustLayer | undefined => oDoc.layers.findLast((oLayer): oLayer is AdjustLayer => oLayer.kind === 'adjust' && oLayer.cover?.kind === oDesk.ink.cover && !isStill(oDoc, oLayer) && !isOut(oDoc, oLayer))

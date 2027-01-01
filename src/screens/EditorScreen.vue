@@ -19,6 +19,7 @@ import StickerPanel from '../editor/StickerPanel.vue'
 import TextPanel from '../editor/TextPanel.vue'
 import Writer from '../editor/Writer.vue'
 import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
+import { copyGroup, isStill, removeGroup, shiftGroup } from '../project/groups'
 import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, isWide, newId, photoLayer, placeInside, removeLayer, takesLight } from '../project/model'
 import { openPhoto, takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
@@ -49,6 +50,7 @@ function choose(sTool: ToolId): void {
   // Touching the one that is open closes it, and only the photo is left
   if (bSame) {
     oDesk.open = oDesk.apart = false
+    oDesk.gather = null
     return
   }
   const bBack = !oDesk.open && oDesk.tool === sTool && sTool !== 'crop'
@@ -63,6 +65,7 @@ function choose(sTool: ToolId): void {
   oDesk.layerView = 'list'
   oDesk.adjustView = 'dials'
   oDesk.apart = false
+  oDesk.gather = null
   if (sTool === 'crop') oDesk.crop = startCrop(oSession.doc.value)
 }
 /** The last layer in hand that light can be given to. */
@@ -211,6 +214,12 @@ function key(oEvent: KeyboardEvent): void {
   if (bCommand && sKey === '0') return run(() => oStage.value?.fit())
   if (bCommand && (sKey === '+' || sKey === '=')) return run(() => oStage.value?.zoomIn())
   if (bCommand && sKey === '-') return run(() => oStage.value?.zoomOut())
+  if (bCommand && sKey === 'j' && oSession.group.value)
+    return run(() => {
+      const oCopy = copyGroup(oDoc, oSession.group.value!.id)!
+      oSession.edit(oCopy.doc, 'Duplicar el grupo')
+      oSession.selected.value = oCopy.group.id
+    })
   if (bCommand && sKey === 'j' && oLayer)
     return run(() => {
       const oNew = copyOf(oLayer)
@@ -219,13 +228,22 @@ function key(oEvent: KeyboardEvent): void {
     })
   if (bCommand) return
   if (sKey === 'c') return run(() => (bOriginal.value = true))
-  if (!oLayer || oLayer.locked || !canMove(oDesk, oLayer)) return
+  const aArrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
+  const iStep = oEvent.shiftKey ? 20 : 2
+  const bFree = !(oEvent.target as HTMLElement).matches('input, [role=tab]')
+  const oGroup = oSession.group.value
+  if (oGroup && !oGroup.locked && canMove(oDesk)) {
+    if (sKey === 'delete' || sKey === 'backspace') {
+      const oLeft = removeGroup(oDoc, oGroup.id)
+      if (oLeft.layers.length) run(() => (oSession.edit(oLeft, 'Borrar el grupo'), (oSession.selected.value = oLeft.layers.at(-1)!.id)))
+    } else if (sKey in aArrows && bFree) run(() => oSession.edit(shiftGroup(oDoc, oGroup.id, { from: { x: 0, y: 0 }, to: { x: (aArrows[sKey][0] * iStep) / oDoc.w, y: (aArrows[sKey][1] * iStep) / oDoc.h }, times: 1, turn: 0 }), 'Mover el grupo', `place ${oGroup.id}`))
+    return
+  }
+  if (!oLayer || isStill(oDoc, oLayer) || !canMove(oDesk, oLayer)) return
   if (sKey === 'enter' && oLayer.kind === 'text' && !(oEvent.target as HTMLElement).matches('button, input')) return run(() => oDesk.write?.())
   if ((sKey === 'delete' || sKey === 'backspace') && oDoc.layers.length > 1) return run(() => oSession.edit(removeLayer(oDoc, oLayer.id), 'Borrar la capa'))
-  const aArrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
-  if (sKey in aArrows && isPlaced(oLayer) && !(oEvent.target as HTMLElement).matches('input, [role=tab]'))
+  if (sKey in aArrows && isPlaced(oLayer) && bFree)
     run(() => {
-      const iStep = oEvent.shiftKey ? 20 : 2
       oSession.edit(changeLayer(oDoc, oLayer.id, { place: { ...oLayer.place, x: oLayer.place.x + (aArrows[sKey][0] * iStep) / oDoc.w, y: oLayer.place.y + (aArrows[sKey][1] * iStep) / oDoc.h } }), 'Mover la capa', `place ${oLayer.id}`)
     })
 }
@@ -284,6 +302,7 @@ onBeforeUnmount(() => {
       <CutStage v-else-if="oDesk.cut" />
       <LayerStack v-else-if="oDesk.apart && oPreview" />
       <CurveBox v-else-if="oDesk.open && oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
+      <button v-if="oDesk.open && oDesk.tool === 'layers' && !oDesk.wide && oSession.doc.value.layers.length > 1 && !bOriginal" type="button" class="pull" :aria-pressed="oDesk.apart" @pointerdown.stop @click.stop="oDesk.apart = !oDesk.apart"><Icon name="apart" :size="19" />Despiece</button>
       <p v-if="bOriginal" class="flag">Original</p>
       <p v-if="bDropping" class="drop">Suelta aquí para añadirla como capa</p>
     </Stage>
@@ -304,7 +323,7 @@ onBeforeUnmount(() => {
         <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>
         <p>{{ oTool.later }}</p>
       </section>
-      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop && !oDesk.cut" @photos="addPhotos" />
+      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop && !oDesk.cut" @photos="addPhotos" @tool="choose" />
     </div>
 
     <nav v-show="!oDesk.writing || oDesk.wide" aria-label="Herramientas">
@@ -334,6 +353,8 @@ nav span { font-size: 0.75rem; font-stretch: 76%; font-weight: 500; white-space:
 nav .shut { color: #8d8d8d; }
 nav [aria-pressed='true'] { color: #fff; }
 nav [aria-pressed='true'] span { font-weight: 700; }
+.pull { position: absolute; z-index: 2; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 14px 0 11px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); color: #fff; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+.pull[aria-pressed='true'] { background: #f2f2f2; color: #1a1a1a; }
 .flag { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); font-size: var(--t-small); font-weight: 600; pointer-events: none; }
 .drop { position: absolute; inset: 12px; display: grid; place-items: center; border: 2px dashed var(--accent); background: rgb(30 30 30 / 0.8); font-weight: 650; pointer-events: none; }
 

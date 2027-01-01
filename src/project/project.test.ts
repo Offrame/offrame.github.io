@@ -4,7 +4,7 @@ import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage,
 import { cropDoc, fitCrop, frameOf, fromFlat, isSameCrop, pullFrame, shapeCrop, startCrop, toFlat, type Crop } from './crop'
 import { dressJpeg, momentOf, only, readFacts } from './facts'
 import { History } from './history'
-import { addLayer, adjustLayer, aspectOf, changeLayer, copyOf, fitLimits, freeName, lookOf, moveLayer, newDoc, photoLayer, picturesOf, removeLayer, type PhotoLayer } from './model'
+import { addLayer, adjustLayer, aspectOf, changeLayer, copyOf, fitLimits, freeName, lookOf, newDoc, photoLayer, picturesOf, removeLayer, type PhotoLayer } from './model'
 import { fileName, projectName } from './photos'
 
 const doc = newDoc('a', 3000, 4000)
@@ -18,14 +18,12 @@ describe('layers', () => {
   it('never changes a document that someone may still be holding', () => {
     const sBefore = JSON.stringify(withTwo)
     changeLayer(withTwo, withTwo.layers[1].id, { opacity: 10 })
-    moveLayer(withTwo, withTwo.layers[1].id, 0)
     removeLayer(withTwo, withTwo.layers[1].id)
     expect(JSON.stringify(withTwo)).toBe(sBefore)
   })
   it('puts a new one above the chosen one', () => {
     const oThree = addLayer(withTwo, adjustLayer('Ajuste'), withTwo.layers[0].id)
     expect(oThree.layers.map((oLayer) => oLayer.name)).toEqual(['Foto', 'Ajuste', 'Foto 2'])
-    expect(moveLayer(oThree, oThree.layers[0].id, 9).layers.map((oLayer) => oLayer.name)).toEqual(['Ajuste', 'Foto 2', 'Foto'])
   })
   it('gives names that are free', () => {
     expect(freeName(withTwo, 'Foto')).toBe('Foto 3')

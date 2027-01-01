@@ -3,8 +3,8 @@
 
 import { clipArea } from '../collage/collage'
 import { penOf } from './colour'
-import { composePhoto, release, type SourceLayer } from './export-photo'
-import { isArea, onlyNew, planesOf, profileOf, writePsd, type Area, type PsdLayer } from './psd'
+import { composePhoto, fadeBack, pageAgain, release, type SourceLayer } from './export-photo'
+import { edgeOf, isArea, onlyNew, planesOf, profileOf, writePsd, type Area, type PsdLayer } from './psd'
 import { CORNERS, follow, ontoDoc } from './recipe'
 import type { Look, Renderer } from './renderer'
 import { SILENT } from './tone'
@@ -12,6 +12,7 @@ import { SILENT } from './tone'
 export interface NamedLayer extends SourceLayer {
   name: string
   hidden: boolean
+  group?: { id: string; name: string; hidden: boolean; opacity: number }
 }
 /** The part of the page that a layer takes up, in whole dots. */
 function areaOf({ clip: _, ...oLook }: Look, { w, h }: { w: number; h: number }): Area {
@@ -38,8 +39,19 @@ export async function exportPsd(oRenderer: Renderer, aLayers: NamedLayer[], oSiz
   const aReady: PsdLayer[] = []
   let oPage = new OffscreenCanvas(w, h)
   penOf(oPage, bWide)
-  for (const [i, oLayer] of aLayers.entries()) {
+  let oOpen: { group: NonNullable<NamedLayer['group']>; was?: OffscreenCanvas } | undefined
+  const change = (oNext?: NamedLayer['group']): void => {
+    if (oOpen) {
+      aReady.push(edgeOf('folder', oOpen.group))
+      if (oOpen.was) fadeBack(oPage, oOpen.was, oOpen.group.opacity, bWide)
+    }
+    oOpen = oNext && { group: oNext, was: oNext.opacity < 1 && !oNext.hidden ? pageAgain(oPage, bWide) : undefined }
+    if (oOpen) aReady.push(edgeOf('end', oOpen.group))
+  }
+  for (const [i, { faded: _, ...oLayer }] of aLayers.entries()) {
+    if (oLayer.group?.id !== oOpen?.group.id) change(oLayer.group)
     const { look: oLook, name: sName, hidden: bHidden } = oLayer
+    const bUnseen = bHidden || !!oLayer.group?.hidden
     if (!oLayer.open) {
       // One that changes what is under it is the same page with that already done, only where it is different
       const oBefore = new OffscreenCanvas(w, h)
@@ -50,7 +62,7 @@ export async function exportPsd(oRenderer: Renderer, aLayers: NamedLayer[], oSiz
       oPen.drawImage(oAfter, 0, 0)
       const oArea = onlyNew(oPen, penOf(oBefore, bWide), w, h)
       if (isArea(oArea)) aReady.push({ name: sName, opacity: 1, blend: 'normal', hidden: bHidden, area: oArea, planes: await planesOf(oPen, oArea) })
-      if (bHidden) {
+      if (bUnseen) {
         release(oAfter)
         oPage = oBefore
       } else {
@@ -78,11 +90,12 @@ export async function exportPsd(oRenderer: Renderer, aLayers: NamedLayer[], oSiz
         aReady.push(oNew)
       }
       release(oAlone)
-      if (!bHidden) oPage = await composePhoto(oRenderer, [oLayer], oSize, undefined, undefined, oStop, undefined, oPage)
+      if (!bUnseen) oPage = await composePhoto(oRenderer, [oLayer], oSize, undefined, undefined, oStop, undefined, oPage)
     }
     oStop?.throwIfAborted()
     onProgress((i + 1) / (aLayers.length + 1))
   }
+  if (oOpen) change()
   const oFile = await writePsd(aReady, penOf(oPage, bWide), w, h, bWide ? await profileOf() : null)
   release(oPage)
   return oFile

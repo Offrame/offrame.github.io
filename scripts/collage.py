@@ -135,7 +135,7 @@ with sync_playwright() as p:
     oPage.keyboard.type('Montañas')
     oPage.get_by_role('button', name='Listo').click()
     oPage.get_by_role('button', name='Capas').click()
-    expect(oPage.locator('.list li')).to_have_count(6)
+    expect(oPage.locator('.shelf button[data-tile]')).to_have_count(6)
     shot('c5-capas')
 
     # It comes out as it is seen

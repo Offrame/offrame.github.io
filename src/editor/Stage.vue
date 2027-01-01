@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { photoAt, removeCell } from '../collage/collage'
 import { follow, intoLayer, ontoDoc } from '../engine/recipe'
+import { canJoin, changeGroup, groupOf, handleOf, isOut, isStill, shiftBetween, shiftGroup } from '../project/groups'
 import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, coverLayer, EMPTY_MASK, freeName, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type AdjustLayer, type DrawLayer, type PhotoLayer, type Stroke, type TextLayer } from '../project/model'
 import type { Pass } from '../fill/patch'
 import { pressOf, redraw, SHAPES, snapShape, startDrawing, type LineInk, type RubInk, type ShapeInk } from '../ink/ink'
@@ -46,8 +47,12 @@ const fAspect = computed(() => aspectOf(oSession.doc.value))
 /** The chosen layer, if it is one that has a place of its own. The floor of the project has no frame: it is everywhere. */
 const oFramed = computed<Placed | null>(() => {
   const oLayer = layer.value
+  const oDoc = oSession.doc.value
+  // A whole group is held as if it were one picture
+  if (oSession.group.value) return canMove(oDesk) && !oSession.group.value.hidden ? handleOf(oDoc, oSession.group.value.id) : null
   // One that is in a cell of a collage has the outline of its cell, and is moved in another way
-  return canMove(oDesk, oLayer) && isPlaced(oLayer) && !oLayer.hidden && !(oLayer.kind === 'photo' && oLayer.cell) && !(oLayer.locked && oSession.doc.value.layers[0] === oLayer) ? oLayer : null
+  if (!canMove(oDesk, oLayer) || !isPlaced(oLayer) || isOut(oDoc, oLayer) || (oLayer.kind === 'photo' && oLayer.cell) || (oLayer.locked && oDoc.layers[0] === oLayer)) return null
+  return !oLayer.locked && isStill(oDoc, oLayer) ? { ...oLayer, locked: true } : oLayer
 })
 const corners = (oLayer: Placed): Spot[] => cornersOf(oLayer, fAspect.value).map((oSpot) => toStage(oCamera.value, oSession.doc.value, oSpot))
 const aCorners = computed(() => (oFramed.value ? corners(oFramed.value) : []))
@@ -358,10 +363,12 @@ function down(oEvent: PointerEvent): void {
   oSession.hold(true)
   oTouch.most = Math.max(oTouch.most, mFingers.size)
   cancelAnimationFrame(iMoving)
+  oBefore = oSession.doc.value
   if (mFingers.size === 1) oAct = actOfOne(oEvent, oSpot)
   else if (mFingers.size === 2) {
     leaveStroke()
     oSession.settle()
+    oBefore = oSession.doc.value
     const aAt = [...mFingers.values()] as [Spot, Spot]
     const oMiddle = { x: (aAt[0].x + aAt[1].x) / 2, y: (aAt[0].y + aAt[1].y) / 2 }
     const oLayer = movable()
@@ -423,7 +430,12 @@ function endPick(bTake: boolean): void {
   oStill = null
 }
 
-const movePlace = (oLayer: Placed, oPlace: Place, sLabel: string): void => oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { place: oPlace }), sLabel, `place ${oLayer.id}`)
+/** The document as it was when the finger came down: what is done to a group is done to that one, and not little by little. */
+let oBefore = oSession.doc.value
+function movePlace(oLayer: Placed, oPlace: Place, sLabel: string): void {
+  const bGroup = !!groupOf(oBefore, oLayer.id)
+  oSession.edit(bGroup ? shiftGroup(oBefore, oLayer.id, shiftBetween(oLayer.place, oPlace)) : changeLayer(oSession.doc.value, oLayer.id, { place: oPlace }), bGroup ? sLabel.replace('la capa', 'el grupo') : sLabel, `place ${oLayer.id}`)
+}
 function move(oEvent: PointerEvent): void {
   const oSpot = spotOf(oEvent)
   if (fTip.value) Object.assign(oTip, oSpot, { seen: !bMask.value || oDesk.brush.kind !== 'ramp' })
@@ -557,11 +569,11 @@ function tap(iFingers: number, oSpot: Spot, fTime: number): void {
   const bText = oDesk.tool === 'text' && !oDesk.wide
   // With a shape in hand, what is touched is another one
   if (bDraw.value) {
-    const oShape = [...aLayers].reverse().find((oLayer): oLayer is DrawLayer => oLayer.kind === 'draw' && !oLayer.hidden && !oLayer.locked && isOn(oLayer, oSpot, 12))
+    const oShape = [...aLayers].reverse().find((oLayer): oLayer is DrawLayer => oLayer.kind === 'draw' && !isOut(oSession.doc.value, oLayer) && !isStill(oSession.doc.value, oLayer) && isOn(oLayer, oSpot, 12))
     oSession.selected.value = (oShape ?? aLayers[0]).id
     return
   }
-  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !oLayer.hidden && (!oLayer.locked || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && (oDesk.tool !== 'stickers' || oDesk.wide || oLayer.kind === 'sticker') && (oLayer.kind !== 'draw' || oDesk.wide || oDesk.tool === 'layers') && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
+  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !isOut(oSession.doc.value, oLayer) && (!isStill(oSession.doc.value, oLayer) || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && (oDesk.tool !== 'stickers' || oDesk.wide || oLayer.kind === 'sticker') && (oLayer.kind !== 'draw' || oDesk.wide || oDesk.tool === 'layers') && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
   // Two touches on a text, or one on the one that is already in hand, are for writing it
   if (oHit?.kind === 'text' && (bTwice || (oDesk.open && oDesk.tool === 'text' && oHit.id === oSession.selected.value))) {
     bAsksWrite = true
@@ -575,10 +587,21 @@ function tap(iFingers: number, oSpot: Spot, fTime: number): void {
   }
   // With everything closed, the photo is only being looked at
   if (!oDesk.open) return
+  if (oDesk.gather && !oHit) return
   const oChosen = oHit ?? aLayers.find((oLayer) => oLayer.kind === 'photo')
   if (oChosen) take(oChosen)
 }
 function take(oLayer: Layer): void {
+  const bLayers = oDesk.tool === 'layers' || oDesk.wide
+  if (oDesk.gather) {
+    if (canJoin(oLayer)) oDesk.gather = oDesk.gather.includes(oLayer.id) ? oDesk.gather.filter((sId) => sId !== oLayer.id) : [...oDesk.gather, oLayer.id]
+    return
+  }
+  // One of a group is all of it, and touched again it is that one
+  if (oLayer.group && bLayers && !bAsksWrite && oSession.selected.value !== oLayer.group && layer.value?.group !== oLayer.group) {
+    oSession.selected.value = oLayer.group
+    return
+  }
   oSession.selected.value = oLayer.id
   if (oLayer.kind !== 'text') return
   oDesk.open = true
@@ -689,9 +712,14 @@ function dropText(): void {
   oSession.selected.value = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
   say(`${oLayer.name}: borrado. Se recupera al deshacer`)
 }
-const toggleLock = (): void => {
+function toggleLock(): void {
   const oLayer = oFramed.value
-  if (oLayer) oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { locked: !oLayer.locked }), oLayer.locked ? 'Desbloquear la capa' : 'Bloquear la capa')
+  const oDoc = oSession.doc.value
+  if (!oLayer) return
+  const bLocked = oLayer.locked
+  // What holds it still may be its group
+  const oGroup = oSession.group.value ?? (groupOf(oDoc, oLayer.group)?.locked ? groupOf(oDoc, oLayer.group) : undefined)
+  oSession.edit(oGroup ? changeGroup(oDoc, oGroup.id, { locked: !bLocked }) : changeLayer(oDoc, oLayer.id, { locked: !bLocked }), `${bLocked ? 'Desbloquear' : 'Bloquear'} ${oGroup ? 'el grupo' : 'la capa'}`)
 }
 defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.value.h / 2 }, 1.4, true), zoomOut: () => zoomAt({ x: oStage.value.w / 2, y: oStage.value.h / 2 }, 1 / 1.4, true) })
 </script>
@@ -741,7 +769,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
           <button type="button" :aria-label="`Borrar el ${sWhat}`" :disabled="oFramed.locked" @click.stop="dropText"><Icon name="bin" :size="19" /></button>
           <button type="button" :aria-label="`${oFramed.locked ? 'Desbloquear' : 'Bloquear'} el ${sWhat}`" :aria-pressed="oFramed.locked" @click.stop="toggleLock"><Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="19" /></button>
         </div>
-        <button v-else type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
+        <button v-else-if="oDesk.tool !== 'layers' && !oDesk.wide" type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
           <Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="17" />{{ oFramed.locked ? 'Bloqueada' : 'Bloquear' }}
         </button>
       </template>

@@ -2,8 +2,9 @@
    by hand: iOS may close the page at any moment without asking. */
 
 import { computed, ref, shallowRef } from 'vue'
+import { groupOf } from './groups'
 import { History, type PackedHistory } from './history'
-import { findLayer, newDoc, newId, picturesOf, renamePictures, type Doc, type Layer } from './model'
+import { findLayer, newDoc, newId, picturesOf, renamePictures, type Doc, type Group, type Layer } from './model'
 import { allKept, type FreshPicture } from './photos'
 import { allCards, dropPictures, getPicture, getProject, pictureIds, putPicture, putProject } from './vault'
 
@@ -38,6 +39,8 @@ export class Session {
   readonly canUndo = ref(false)
   readonly canRedo = ref(false)
   readonly layer = computed<Layer | undefined>(() => findLayer(this.doc.value, this.selected.value))
+  /** What is in hand may be a whole group, and then there is no layer. */
+  readonly group = computed<Group | undefined>(() => groupOf(this.doc.value, this.selected.value))
   /** Gives the small picture of the list. Whoever draws the project provides it. */
   snap: (() => string) | null = null
   private oHistory: History
@@ -56,7 +59,7 @@ export class Session {
     this.oHistory = oHistory
     this.sThumb = sThumb
     this.show()
-    this.selected.value = sSelected && findLayer(this.doc.value, sSelected) ? sSelected : (this.doc.value.layers[0]?.id ?? '')
+    this.selected.value = sSelected && (findLayer(this.doc.value, sSelected) || groupOf(this.doc.value, sSelected)) ? sSelected : (this.doc.value.layers[0]?.id ?? '')
   }
 
   static start(sId: string, sName: string, oPicture: FreshPicture): Session {
@@ -126,8 +129,14 @@ export class Session {
   }
   private step(sLabel: string | null): string | null {
     if (sLabel === null) return null
+    const { layers: aWas, groups: aGroupsWas = [] } = this.doc.value
     this.show()
-    if (!this.layer.value) this.selected.value = this.doc.value.layers.at(-1)?.id ?? ''
+    if (!this.layer.value && !this.group.value) {
+      // What was in hand is no longer there: what has come back in its place is taken
+      const { layers: aNow, groups: aGroups = [] } = this.doc.value
+      const isNew = (aOld: { id: string }[]) => ({ id: sId }: { id: string }): boolean => !aOld.some(({ id: sOld }) => sOld === sId)
+      this.selected.value = (aGroups.find(isNew(aGroupsWas)) ?? aNow.findLast(isNew(aWas)) ?? aNow.at(-1))?.id ?? ''
+    }
     this.saveSoon()
     return sLabel
   }

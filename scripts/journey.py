@@ -158,8 +158,12 @@ with sync_playwright() as p:
 
     # Layers: two more photos, moved with two fingers, mixed and with a mask
     oPage.get_by_role('button', name='Capas').click()
-    oPage.locator('.add input').set_input_files([ART / 'luna.webp', ART / 'noche.webp'])
-    expect(oPage.locator('.list li')).to_have_count(3)
+    oPage.get_by_role('button', name='Añadir', exact=True).click()
+    oPage.locator('.layers .tall input').set_input_files([ART / 'luna.webp', ART / 'noche.webp'])
+    # Each one in the row says what it has to whoever does not see it
+    oTiles = oPage.locator('.shelf button[data-tile]')
+    has = lambda sWords: re.compile(f'.*{sWords}.*')
+    expect(oTiles).to_have_count(3)
     oPage.wait_for_timeout(500)
     oStage = oPage.locator('.stage').bounding_box()
     fX, fY = oStage['x'] + oStage['width'] / 2, oStage['y'] + oStage['height'] / 2
@@ -172,7 +176,7 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Mezcla').click()
     oPage.get_by_role('radio', name='Trama').click()
     oPage.get_by_role('button', name='Listo').click()
-    expect(oPage.locator('.list li').first).to_contain_text('Trama')
+    expect(oTiles.first).to_have_attribute('aria-label', has('Trama'))
     oPage.get_by_role('button', name='Máscara', exact=True).click()
     oPage.mouse.move(fX - 60, fY)
     oPage.mouse.down()
@@ -180,12 +184,12 @@ with sync_playwright() as p:
         oPage.mouse.move(fX - 60 + i * 6, fY + i * 2)
     oPage.mouse.up()
     oPage.get_by_role('button', name='Listo').click()
-    expect(oPage.locator('.list li').first).to_contain_text('con máscara')
+    expect(oTiles.first).to_have_attribute('aria-label', has('con máscara'))
     # A tap with two fingers takes back the last thing, and one with three does it again
     tap((fX - 30, fY), (fX + 30, fY))
-    expect(oPage.locator('.list li').first).not_to_contain_text('con máscara')
+    expect(oTiles.first).not_to_have_attribute('aria-label', has('con máscara'))
     tap((fX - 40, fY), (fX, fY), (fX + 40, fY))
-    expect(oPage.locator('.list li').first).to_contain_text('con máscara')
+    expect(oTiles.first).to_have_attribute('aria-label', has('con máscara'))
 
     # A text: written, with two words that look different, hidden behind something and with a font of their own
     oPage.get_by_role('button', name='Texto', exact=True).click()
@@ -193,7 +197,7 @@ with sync_playwright() as p:
     expect(oPage.get_by_label('Palabras del texto')).to_be_focused()
     oPage.keyboard.type('Hola desde la cima')
     oPage.get_by_role('button', name='Listo').click()
-    expect(oPage.locator('.list li, .views')).to_have_count(1)
+    expect(oPage.locator('.views')).to_have_count(1)
     shot('3-texto')
     oPage.get_by_role('tab', name='Color').click()
     oPage.locator('.words button', has_text='cima').click()
@@ -319,11 +323,11 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Ajustar').click()
     expect(oPage.locator('.adjust .whom')).to_have_text('Sticker')
     oPage.get_by_role('button', name='Capas').click()
-    expect(oPage.locator('.list li')).to_have_count(9)
-    expect(oPage.locator('.list li', has_text='Hola desde la cima')).to_contain_text('con máscara')
+    expect(oTiles).to_have_count(9)
+    expect(oTiles.filter(has_text='Hola desde la cima')).to_have_attribute('aria-label', has('con máscara'))
 
     # What is locked does not move
-    oPage.get_by_role('button', name='Foto 2', exact=True).click()
+    oTiles.filter(has_text='Foto 2').click()
     oPage.get_by_role('button', name='Bloquear Foto 2').click()
     sBefore = oPage.locator('polygon').get_attribute('points')
     oPage.mouse.move(fX, fY)
@@ -332,9 +336,29 @@ with sync_playwright() as p:
     oPage.mouse.up()
     assert oPage.locator('polygon').get_attribute('points') == sBefore, 'A locked layer has moved'
     expect(oPage.get_by_role('button', name='Borrar', exact=True)).to_be_disabled()
-    oPage.get_by_role('button', name='Separar').click()
-    shot('4-separadas')
+    # Two that go together: they fade as one, move as one and, made into one image, nothing changes
     oPage.get_by_role('button', name='Juntar').click()
+    for sName in ('Hola desde la cima', 'Dibujo', 'Flecha'):
+        oTiles.filter(has_text=sName).click()
+    oTiles.filter(has_text='Foto 2').click()
+    oPage.get_by_role('button', name='Agrupar').click()
+    expect(oTiles).to_have_count(7)
+    oPage.get_by_role('slider', name='Opacidad del grupo').fill('70')
+    drag(fX, fY, fX + 12, fY + 8)
+    shot('4-grupo')
+    oWith = look()
+    oPage.get_by_role('button', name='Fusionar').click()
+    expect(oPage.get_by_role('button', name='Mezcla')).to_be_visible(timeout=60_000)
+    oPage.wait_for_timeout(1800)
+    fApart = sum(ImageStat.Stat(ImageChops.difference(oWith.filter(ImageFilter.GaussianBlur(2)), look().filter(ImageFilter.GaussianBlur(2)))).mean) / 3
+    print(f'Seen before and after merging: {fApart:.2f} of 255')
+    # The frame around it is not the same: now it also takes in what the letters have around them
+    assert fApart < 1.4, fApart
+    oPage.get_by_role('button', name='Deshacer').click()
+    expect(oPage.get_by_role('button', name='Separar')).to_be_visible()
+    oPage.get_by_role('button', name='Despiece').click()
+    shot('4-separadas')
+    oPage.get_by_role('button', name='Despiece').click()
 
     # It comes out as it is seen. With everything closed, the photo takes the whole width
     oPage.get_by_role('button', name='Capas').click()
@@ -376,7 +400,8 @@ with sync_playwright() as p:
     for _ in range(3):
         oPage.get_by_role('button', name='Deshacer').click()
     oPage.get_by_role('button', name='Capas').click()
-    expect(oPage.locator('.list li').first).not_to_contain_text('con máscara')
+    # The group was made three steps ago
+    expect(oTiles).to_have_count(9)
     oPage.get_by_role('button', name='Filtros').click()
     oPage.get_by_role('tab', name='Míos').click()
     expect(oPage.get_by_role('button', name='Prueba')).to_be_visible()
@@ -384,7 +409,7 @@ with sync_playwright() as p:
 
     # What is kept says nothing to whoever looks at it from outside
     mKept = oPage.evaluate(KEPT)
-    assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 9, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
+    assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 10, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
     assert mKept['readable'] is False, 'The key can be taken out'
     for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone', 'Prueba', 'Cartel', 'Hola', 'wOF2'):
         assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures', 'filters', 'styles', 'fonts')), sClue

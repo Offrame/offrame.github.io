@@ -131,7 +131,7 @@ export function cropDoc(oDoc: Doc, oCrop: Crop, bLoose = false): Doc {
   return { ...oDoc, w, h, layers: oDoc.layers.map(moved) }
 }
 /** The mask of an adjustment is painted on the page, so it moves with it. */
-function moveMask(oMask: Mask, move: (x: number, y: number) => Spot, fScale: number): Mask {
+export function moveMask(oMask: Mask, move: (x: number, y: number) => Spot, fScale: number): Mask {
   const oStart = oMask.ramp && move(oMask.ramp.ax, oMask.ramp.ay)
   const oEnd = oMask.ramp && move(oMask.ramp.bx, oMask.ramp.by)
   return {

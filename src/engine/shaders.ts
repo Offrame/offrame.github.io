@@ -362,6 +362,14 @@ void main() {
   oColor = vec4(mix(uStage, c, fInside), 1.0);
 }`
 
+/** As it is. */
+export const COPY = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+void main() { oColor = texture(uLayer, vAt); }`
+
 // ---- What surrounds each point -------------------------------------------------------------------
 /* A guided filter: it tells the light of each zone from the detail in it without spilling over the edges,
    which is what leaves bright rims around things in cheap adjustments. It is worked out on a small copy. */

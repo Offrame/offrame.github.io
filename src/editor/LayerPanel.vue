@@ -1,101 +1,132 @@
 <script setup lang="ts">
-/* The layers, with the one in front at the top, as in any program of this kind. */
-import { computed, reactive, ref, watch } from 'vue'
-import { filterById } from '../engine/filters'
-import { isPlain, type Blend } from '../engine/recipe'
-import { addLayer, adjustLayer, aspectOf, BLEND_LIST, BLEND_TEXT, changeLayer, copyOf, coverWidth, faceOf, freeName, heightOf, isPlaced, KIND_TEXT, moveLayer, removeLayer, takesLight, type Layer, type PhotoLayer, type Place } from '../project/model'
+/* The layers, and what can be done with the one in hand. On the phone they go in a row, as everything else does, and the
+   photo keeps its room; on a wide screen, in a list. */
+import { computed, ref, useTemplateRef, watch } from 'vue'
+import type { Blend } from '../engine/recipe'
+import { changeGroup, copyGroup, gather, isStill, membersOf, canJoin, removeGroup, replaceLayers, scatter, type Tile } from '../project/groups'
+import { mergedName, merge } from '../project/merge'
+import { addLayer, adjustLayer, aspectOf, BLEND_LIST, BLEND_TEXT, changeLayer, copyOf, coverWidth, freeName, heightOf, isPlaced, removeLayer, takesLight, type Layer, type Place } from '../project/model'
 import { shapeOf } from '../ink/ink'
+import Dialog from '../ui/Dialog.vue'
 import Icon from '../ui/Icon.vue'
+import type { IconName } from '../ui/icons'
 import IconButton from '../ui/IconButton.vue'
 import Ruler from '../ui/Ruler.vue'
-import { say } from '../ui/notice'
+import { meanwhile, say, sayError } from '../ui/notice'
 import BrushTools from './BrushTools.vue'
-import { useDesk, usePreview, useSession } from './desk'
+import { useDesk, useSession, type ToolId } from './desk'
+import LayerList from './LayerList.vue'
+import LayerStrip from './LayerStrip.vue'
 import { snapTurn } from './view'
 
-const emit = defineEmits<{ photos: [File[]] }>()
+const emit = defineEmits<{ photos: [File[]]; tool: [ToolId] }>()
 const oSession = useSession()
 const oDesk = useDesk()
-const oPreview = usePreview()
 
 const doc = computed(() => oSession.doc.value)
-const aFront = computed(() => [...doc.value.layers].reverse())
 const oLayer = computed(() => oSession.layer.value)
-const iPlace = computed(() => doc.value.layers.findIndex(({ id: sId }) => sId === oLayer.value?.id))
-const mThumbs = reactive<Record<string, string>>({})
-const sNaming = ref('')
-
-/** What is particular about a layer. When there is nothing, what kind it is. */
-function detail(oOne: Layer): string {
-  const sKind = oOne.kind === 'adjust' && oOne.cover ? 'Censura' : KIND_TEXT[oOne.kind]
-  const aWords = [oOne.blend !== 'normal' && BLEND_TEXT[oOne.blend], oOne.opacity < 100 && `${oOne.opacity} %`, oOne.filter && (oOne.filter.own?.name ?? filterById(oOne.filter.id)?.name), oOne.mask && !(oOne.kind === 'adjust' && oOne.cover) && 'con máscara', (oOne.kind === 'photo' || oOne.kind === 'sticker') && !isPlain(oOne.recipe) && 'ajustada'].filter(Boolean)
-  return aWords.length ? aWords.join(', ') : oOne.name.startsWith(sKind) ? '' : sKind
-}
+const oGroup = computed(() => oSession.group.value)
+const oInHand = computed(() => oGroup.value ?? oLayer.value)
 const change = (oOne: Layer, oChange: Parameters<typeof changeLayer>[2], sLabel: string, sJoin = ''): void => oSession.edit(changeLayer(doc.value, oOne.id, oChange), sLabel, sJoin && `${sJoin} ${oOne.id}`)
-
-// Small pictures of each photo, made once
-watch(
-  () => doc.value.layers.map((oOne) => (oOne.kind === 'photo' ? faceOf(oOne) : oOne.kind === 'sticker' ? oOne.cut : '')).join(),
-  () => {
-    for (const oOne of doc.value.layers) {
-      if (oOne.kind === 'photo') void picture(oOne)
-      else if (oOne.kind === 'sticker' && !mThumbs[oOne.cut]) void oPreview.value?.stickerThumb(oOne).then((sThumb) => (mThumbs[oOne.cut] = sThumb), () => {})
-    }
-  },
-  { immediate: true },
-)
-// While the one of a photo that has just been put right is being made, the one of the photo as it was
-const thumbOf = (oOne: Layer): string | undefined => (oOne.kind === 'photo' ? (mThumbs[faceOf(oOne)] ?? mThumbs[oOne.picture]) : oOne.kind === 'sticker' ? mThumbs[oOne.cut] : undefined)
-async function picture(oOne: PhotoLayer): Promise<void> {
-  if (mThumbs[faceOf(oOne)]) return
-  const sThumb = await oPreview.value?.thumbOf(oOne)
-  if (sThumb) mThumbs[faceOf(oOne)] = sThumb
+/** What a layer and a group have in common is changed in the same way. */
+function changeEither(sId: string, oChange: { hidden?: boolean; locked?: boolean; opacity?: number; name?: string }, sLabel: string, sJoin = ''): void {
+  const bGroup = doc.value.groups?.some(({ id: sGroup }) => sGroup === sId)
+  oSession.edit(bGroup ? changeGroup(doc.value, sId, oChange) : changeLayer(doc.value, sId, oChange), sLabel, sJoin && `${sJoin} ${sId}`)
 }
+const LABELS = { hidden: ['Ocultar', 'Mostrar'], locked: ['Bloquear', 'Desbloquear'] } as const
+const toggle = (sId: string, sWhat: 'hidden' | 'locked', bWas: boolean): void => changeEither(sId, { [sWhat]: !bWas }, `${LABELS[sWhat][bWas ? 1 : 0]} ${oGroup.value?.id === sId ? 'el grupo' : 'la capa'}`)
+const toggleTile = (oTile: Tile, sWhat: 'hidden' | 'locked'): void => toggle(oTile.key, sWhat, oTile.kind === 'layer' ? oTile.layer[sWhat] : oTile.group[sWhat])
 
-// ---- Order -------------------------------------------------------------------------------------
+// ---- What can be done with what is in hand -----------------------------------------------------
 
-const ROW = 52
-let oHeld: { id: string; y: number; at: number } | null = null
-const sHeld = ref('')
-function grab(oEvent: PointerEvent, oOne: Layer): void {
-  ;(oEvent.currentTarget as HTMLElement).setPointerCapture(oEvent.pointerId)
-  oHeld = { id: oOne.id, y: oEvent.clientY, at: doc.value.layers.indexOf(oOne) }
-  sHeld.value = oOne.id
-}
-function drag(oEvent: PointerEvent): void {
-  if (oHeld) oSession.edit(moveLayer(doc.value, oHeld.id, oHeld.at - Math.round((oEvent.clientY - oHeld.y) / ROW)), 'Cambiar el orden', `order ${oHeld.id}`)
-}
-function drop(): void {
-  oHeld = null
-  sHeld.value = ''
-  oSession.settle()
-}
-
-// ---- What can be done with one -----------------------------------------------------------------
-
+const bAdding = ref(false)
+watch([oSession.selected, () => oDesk.gather], () => (bAdding.value = false))
 function addAdjust(): void {
   const oNew = adjustLayer(freeName(doc.value, 'Ajuste'))
   oSession.edit(addLayer(doc.value, oNew, oLayer.value?.id), 'Añadir un ajuste')
   oSession.selected.value = oNew.id
   say('Cambia todo lo que tiene debajo. Regúlalo en Ajustar')
 }
-function copy(oOne: Layer): void {
-  const oNew = copyOf(oOne)
-  oSession.edit(addLayer(doc.value, { ...oNew, name: freeName(doc.value, oNew.name) }, oOne.id), 'Duplicar la capa')
-  oSession.selected.value = oNew.id
+function copy(): void {
+  if (oGroup.value) {
+    const oCopy = copyGroup(doc.value, oGroup.value.id)!
+    oSession.edit(oCopy.doc, 'Duplicar el grupo')
+    oSession.selected.value = oCopy.group.id
+  } else if (oLayer.value) {
+    const oNew = copyOf(oLayer.value)
+    oSession.edit(addLayer(doc.value, { ...oNew, name: freeName(doc.value, oNew.name) }, oLayer.value.id), 'Duplicar la capa')
+    oSession.selected.value = oNew.id
+  }
 }
-function remove(oOne: Layer): void {
-  const iNext = Math.max(0, iPlace.value - 1)
-  oSession.edit(removeLayer(doc.value, oOne.id), 'Borrar la capa')
-  oSession.selected.value = doc.value.layers[iNext]?.id ?? ''
-  say(`${oOne.name}: borrada. Se recupera al deshacer`)
+function remove(): void {
+  const oOne = oInHand.value
+  if (!oOne) return
+  const iWas = oGroup.value ? doc.value.layers.indexOf(membersOf(doc.value, oOne.id)[0]) : doc.value.layers.indexOf(oLayer.value!)
+  oSession.edit(oGroup.value ? removeGroup(doc.value, oOne.id) : removeLayer(doc.value, oOne.id), oGroup.value ? 'Borrar el grupo' : 'Borrar la capa')
+  oSession.selected.value = doc.value.layers[Math.max(0, iWas - 1)]?.id ?? ''
+  say(`${oOne.name}: ${doc.value.groups?.some(({ id: sId }) => sId === oOne.id) ? 'borrado' : 'borrada'}. Se recupera al deshacer`)
 }
-function rename(oOne: Layer, oEvent: Event): void {
-  const sName = (oEvent.target as HTMLInputElement).value.trim().slice(0, 40)
-  if (sName && sName !== oOne.name) change(oOne, { name: sName }, 'Cambiar el nombre')
+const canRemove = computed(() => !!oInHand.value && !(oLayer.value ? isStill(doc.value, oLayer.value) : oInHand.value.locked) && (oGroup.value ? membersOf(doc.value, oGroup.value.id).length : 1) < doc.value.layers.length)
+const setBlend = (sBlend: Blend): void => oLayer.value && change(oLayer.value, { blend: sBlend }, `Mezcla: ${BLEND_TEXT[sBlend].toLowerCase()}`)
+
+// Its name is written in its place on a wide screen, and apart on the phone
+const oList = useTemplateRef('list')
+const sNaming = ref('')
+const sName = ref('')
+function startNaming(): void {
+  if (oDesk.wide) return void oList.value?.name(oInHand.value!.id)
+  sName.value = oInHand.value!.name
+  sNaming.value = oInHand.value!.id
+}
+function rename(sId: string, sWritten: string): void {
+  const sTidy = sWritten.trim().slice(0, 40)
+  const sWas = doc.value.groups?.find(({ id: sOwn }) => sOwn === sId)?.name ?? doc.value.layers.find(({ id: sOwn }) => sOwn === sId)?.name
+  if (sTidy && sTidy !== sWas) changeEither(sId, { name: sTidy }, 'Cambiar el nombre')
   sNaming.value = ''
 }
-const setBlend = (sBlend: Blend): void => oLayer.value && change(oLayer.value, { blend: sBlend }, `Mezcla: ${BLEND_TEXT[sBlend].toLowerCase()}`)
+
+// ---- Several at once ---------------------------------------------------------------------------
+
+const aGathered = computed(() => doc.value.layers.filter(({ id: sId }) => oDesk.gather?.includes(sId)))
+const startGathering = (): void => void (oDesk.gather = oLayer.value && canJoin(oLayer.value) ? [oLayer.value.id] : oGroup.value ? membersOf(doc.value, oGroup.value.id).map(({ id: sId }) => sId) : [])
+function groupThem(): void {
+  const oNew = gather(doc.value, aGathered.value.map(({ id: sId }) => sId))
+  oDesk.gather = null
+  oDesk.unfolded = ''
+  oSession.edit(oNew.doc, 'Agrupar')
+  oSession.selected.value = oNew.group.id
+}
+function ungroup(): void {
+  const sGroup = oGroup.value!.id
+  const sTop = membersOf(doc.value, sGroup).at(-1)!.id
+  oSession.edit(scatter(doc.value, sGroup), 'Desagrupar')
+  oSession.selected.value = sTop
+}
+const bMerging = ref(false)
+async function mergeThem(aIds: string[]): Promise<void> {
+  if (bMerging.value) return
+  bMerging.value = true
+  try {
+    const { layer: oNew, kept: oKept } = await meanwhile('Fusionando…', oSession.during(merge(doc.value, aIds, mergedName(doc.value, aIds), oSession.id)))
+    oKept.catch(() => say('No se ha podido guardar. ¿Queda sitio en el dispositivo?', true))
+    oDesk.gather = null
+    // While it was being made, something may have been undone
+    if (!aIds.every((sId) => doc.value.layers.some(({ id: sOwn }) => sOwn === sId))) return
+    oSession.edit(replaceLayers(doc.value, aIds, oNew), 'Fusionar')
+    oSession.selected.value = oNew.id
+    say('Ahora son una sola imagen. Se recuperan al deshacer')
+  } catch (oError) {
+    sayError(oError)
+  } finally {
+    bMerging.value = false
+  }
+}
+// A layer that is no longer there cannot be chosen
+watch(doc, () => {
+  if (oDesk.gather) oDesk.gather = oDesk.gather.filter((sId) => doc.value.layers.some(({ id: sOwn }) => sOwn === sId))
+})
+
+// ---- Its place ---------------------------------------------------------------------------------
 
 const sSide = ref<'size' | 'turn' | 'leanX' | 'leanY'>('size')
 const SIDES = [{ id: 'size', name: 'Tamaño' }, { id: 'turn', name: 'Giro' }, { id: 'leanX', name: 'Inclinar' }, { id: 'leanY', name: 'Ladear' }] as const
@@ -121,80 +152,116 @@ function editText(bBehind = false): void {
   oDesk.open = true
   if (bBehind) oDesk.textView = 'behind'
 }
-
 function editInk(oOne: Layer): void {
   oDesk.tool = 'draw'
   oDesk.open = true
   if (oOne.kind === 'adjust' && oOne.cover) Object.assign(oDesk.ink, { view: 'cover', cover: oOne.cover.kind })
   else oDesk.ink.view = shapeOf(oOne) ? 'shape' : 'brush'
 }
+/** Each kind of layer is changed where it was made. */
+function edit(oOne: Layer): void {
+  if (oOne.kind === 'text') editText()
+  else if (!takesLight(oOne)) editInk(oOne)
+  else Object.assign(oDesk, { tool: oOne.kind === 'sticker' ? 'stickers' : 'adjust', open: true })
+}
 
 function pickPhotos(oEvent: Event): void {
   const oInput = oEvent.target as HTMLInputElement
   if (oInput.files?.length) emit('photos', [...oInput.files])
   oInput.value = ''
+  bAdding.value = false
 }
-// A layer that is no longer there, or cannot be placed, does not leave its controls behind
 /** A photo that is in a cell is placed from the tool of the collage. */
 function settle(): void {
   const oOne = oLayer.value
   if (oOne?.kind === 'photo' && oOne.cell) Object.assign(oDesk, { tool: 'grid', cell: oOne.cell, open: true })
   else oDesk.layerView = 'place'
 }
-watch([oLayer, () => oLayer.value?.locked], () => {
-  if (!oLayer.value || (oDesk.layerView === 'place' && (!isPlaced(oLayer.value) || oLayer.value.locked))) oDesk.layerView = 'list'
+// A layer that is no longer there, or cannot be placed, does not leave its controls behind
+watch([oLayer, () => !!oLayer.value && isStill(doc.value, oLayer.value)], ([, bStill]) => {
+  if (!oLayer.value || (oDesk.layerView === 'place' && (!isPlaced(oLayer.value) || bStill))) oDesk.layerView = 'list'
+})
+
+interface Act {
+  name: string
+  icon: IconName
+  off?: boolean
+  act: () => void
+}
+const aActs = computed((): Act[] => {
+  const oOne = oLayer.value
+  const aBoth: Act[] = [{ name: 'Nombre', icon: 'rename', act: startNaming }, { name: 'Duplicar', icon: 'copy', act: copy }, { name: 'Borrar', icon: 'bin', off: !canRemove.value, act: remove }]
+  if (oGroup.value) {
+    const aIds = membersOf(doc.value, oGroup.value.id).map(({ id: sId }) => sId)
+    return [{ name: oDesk.unfolded === oGroup.value.id ? 'Cerrar' : 'Abrir', icon: 'folder', act: () => (oDesk.unfolded = oDesk.unfolded === oGroup.value!.id ? '' : oGroup.value!.id) }, { name: 'Separar', icon: 'split', act: ungroup }, { name: 'Fusionar', icon: 'merge', off: bMerging.value, act: () => void mergeThem(aIds) }, { name: 'Juntar', icon: 'join', act: startGathering }, ...aBoth]
+  }
+  if (!oOne) return []
+  return [
+    { name: 'Editar', icon: 'write', act: () => edit(oOne) },
+    { name: 'Juntar', icon: 'join', off: doc.value.layers.filter(canJoin).length < 2, act: startGathering },
+    { name: 'Mezcla', icon: 'blend', act: () => (oDesk.layerView = 'blend') },
+    { name: oOne.kind === 'text' ? 'Detrás' : 'Máscara', icon: 'mask', act: () => (oOne.kind === 'text' ? editText(true) : void (oDesk.layerView = 'mask')) },
+    { name: 'Colocar', icon: 'place', off: !isPlaced(oOne) || isStill(doc.value, oOne), act: settle },
+    ...aBoth,
+  ]
 })
 </script>
 
 <template>
   <section class="layers" aria-label="Capas">
     <template v-if="oDesk.layerView === 'list' || !oLayer">
-      <header>
+      <header v-if="oDesk.wide">
         <h2>Capas</h2>
         <label class="add"><input class="only-read" type="file" accept="image/*" multiple @change="pickPhotos" /><Icon name="plus" :size="17" />Foto</label>
         <button type="button" class="add" @click="addAdjust"><Icon name="plus" :size="17" />Ajuste</button>
-        <button type="button" class="apart" :aria-pressed="oDesk.apart" @click="oDesk.apart = !oDesk.apart">{{ oDesk.apart ? 'Juntar' : 'Separar' }}</button>
+        <button type="button" class="apart" :aria-pressed="oDesk.apart" @click="oDesk.apart = !oDesk.apart">Despiece</button>
       </header>
-      <ul class="list">
-        <li v-for="oOne in aFront" :key="oOne.id" :class="{ on: oOne.id === oLayer?.id, held: oOne.id === sHeld, dim: oOne.hidden }">
-          <IconButton :icon="oOne.hidden ? 'eyeOff' : 'eye'" :size="20" :label="`${oOne.hidden ? 'Mostrar' : 'Ocultar'} ${oOne.name}`" @click="change(oOne, { hidden: !oOne.hidden }, oOne.hidden ? 'Mostrar la capa' : 'Ocultar la capa')" />
-          <input v-if="sNaming === oOne.id" type="text" class="name" aria-label="Nombre de la capa" maxlength="40" :value="oOne.name" @vue:mounted="({ el }: any) => (el.focus(), el.select())" @keydown.enter="($event.target as HTMLInputElement).blur()" @keydown.esc.stop="sNaming = ''" @blur="rename(oOne, $event)" />
-          <button v-else type="button" class="pick" :aria-pressed="oOne.id === oLayer?.id" @click="oSession.selected.value = oOne.id" @dblclick="sNaming = oOne.id">
-            <span class="thumb" :class="{ whole: oOne.kind === 'sticker' }" :style="thumbOf(oOne) ? { backgroundImage: `url(${thumbOf(oOne)})` } : undefined"><Icon v-if="oOne.kind !== 'photo' && oOne.kind !== 'sticker'" :name="oOne.kind === 'adjust' && oOne.cover ? 'cover' : oOne.kind" :size="18" /></span>
-            <span class="words"><b>{{ oOne.name }}</b><span v-if="detail(oOne)">{{ detail(oOne) }}</span></span>
-          </button>
-          <IconButton :class="{ shut: oOne.locked }" :icon="oOne.locked ? 'locked' : 'unlocked'" :size="19" :label="`${oOne.locked ? 'Desbloquear' : 'Bloquear'} ${oOne.name}`" @click="change(oOne, { locked: !oOne.locked }, oOne.locked ? 'Desbloquear la capa' : 'Bloquear la capa')" />
-          <span class="grip" aria-hidden="true" @pointerdown="grab($event, oOne)" @pointermove="drag" @pointerup="drop" @pointercancel="drop"><Icon name="grip" :size="19" /></span>
-        </li>
-      </ul>
-      <template v-if="oLayer">
-        <div class="line">
-          <span>Opacidad</span>
-          <Ruler label="Opacidad de la capa" :value="oLayer.opacity" :min="0" :rest="100" unit=" %" @change="change(oLayer, { opacity: $event }, 'Opacidad', 'opacity')" @done="oSession.settle()" />
-          <b>{{ oLayer.opacity }}</b>
+      <LayerList v-if="oDesk.wide" ref="list" @name="(oTile, sWritten) => rename(oTile.key, sWritten)" @toggle="toggleTile" />
+      <LayerStrip v-else :adding="bAdding" @add="bAdding = !bAdding" />
+
+      <div v-if="oDesk.gather" class="gather">
+        <p role="status">{{ aGathered.length ? (aGathered.length === 1 ? '1 elegida' : `${aGathered.length} elegidas`) : 'Toca las que van juntas' }}</p>
+        <div>
+          <button type="button" class="yes" :disabled="aGathered.length < 2" @click="groupThem"><Icon name="join" :size="19" />Agrupar</button>
+          <button type="button" :disabled="aGathered.length < 2 || bMerging" @click="mergeThem(aGathered.map(({ id }) => id))"><Icon name="merge" :size="19" />Fusionar</button>
+          <button type="button" @click="oDesk.gather = null">Cancelar</button>
         </div>
-        <div class="strip acts">
-          <button v-if="oLayer.kind === 'text'" type="button" @click="editText()">Editar</button>
-          <button v-else-if="oLayer.kind === 'sticker'" type="button" @click="(oDesk.tool = 'stickers'), (oDesk.open = true)">Editar</button>
-          <button v-else-if="!takesLight(oLayer)" type="button" @click="editInk(oLayer)">Editar</button>
-          <button type="button" @click="oLayer.kind === 'text' ? editText(true) : (oDesk.layerView = 'mask')">{{ oLayer.kind === 'text' ? 'Detrás' : 'Máscara' }}</button>
-          <button type="button" @click="oDesk.layerView = 'blend'">Mezcla</button>
-          <button type="button" :disabled="!isPlaced(oLayer) || oLayer.locked" @click="settle">Colocar</button>
-          <button type="button" @click="copy(oLayer)">Duplicar</button>
-          <button type="button" :disabled="iPlace === doc.layers.length - 1" @click="oSession.edit(moveLayer(doc, oLayer.id, iPlace + 1), 'Subir la capa')">Subir</button>
-          <button type="button" :disabled="!iPlace" @click="oSession.edit(moveLayer(doc, oLayer.id, iPlace - 1), 'Bajar la capa')">Bajar</button>
-          <button type="button" @click="sNaming = oLayer.id">Nombre</button>
-          <button type="button" :disabled="oLayer.locked || doc.layers.length === 1" @click="remove(oLayer)">Borrar</button>
+      </div>
+      <div v-else-if="bAdding" class="acts tall" role="group" aria-label="Añadir una capa">
+        <label><input class="only-read" type="file" accept="image/*" multiple @change="pickPhotos" /><Icon name="photo" :size="23" /><span>Foto</span></label>
+        <button type="button" @click="addAdjust"><Icon name="adjust" :size="23" /><span>Ajuste</span></button>
+        <button type="button" @click="emit('tool', 'text')"><Icon name="text" :size="23" /><span>Texto</span></button>
+        <button type="button" @click="emit('tool', 'draw')"><Icon name="draw" :size="23" /><span>Dibujo</span></button>
+        <button type="button" @click="emit('tool', 'stickers')"><Icon name="sticker" :size="23" /><span>Sticker</span></button>
+      </div>
+      <template v-else-if="oInHand">
+        <div class="line">
+          <template v-if="!oDesk.wide">
+            <IconButton :icon="oInHand.hidden ? 'eyeOff' : 'eye'" :size="21" :label="`${oInHand.hidden ? 'Mostrar' : 'Ocultar'} ${oInHand.name}`" :class="{ lit: oInHand.hidden }" @click="toggle(oInHand.id, 'hidden', oInHand.hidden)" />
+            <IconButton :icon="oInHand.locked ? 'locked' : 'unlocked'" :size="20" :label="`${oInHand.locked ? 'Desbloquear' : 'Bloquear'} ${oInHand.name}`" :class="{ lit: oInHand.locked }" @click="toggle(oInHand.id, 'locked', oInHand.locked)" />
+          </template>
+          <span>Opacidad</span>
+          <Ruler :key="oInHand.id" :label="oGroup ? 'Opacidad del grupo' : 'Opacidad de la capa'" :value="oInHand.opacity" :min="0" :rest="100" unit=" %" @change="changeEither(oInHand.id, { opacity: $event }, 'Opacidad', 'opacity')" @done="oSession.settle()" />
+          <b>{{ oInHand.opacity }}</b>
+        </div>
+        <div class="acts">
+          <button v-for="oAct in aActs" :key="oAct.name" type="button" :disabled="oAct.off" @click="oAct.act()"><Icon :name="oAct.icon" :size="21" /><span>{{ oAct.name }}</span></button>
         </div>
       </template>
+      <Dialog v-if="sNaming" title="Cambiar el nombre" @close="sNaming = ''">
+        <form class="naming" @submit.prevent="rename(sNaming, sName)">
+          <input v-model="sName" type="text" maxlength="40" aria-label="Nombre de la capa" @vue:mounted="({ el }: any) => el.select()" />
+          <button type="submit" :disabled="!sName.trim()">Guardar</button>
+        </form>
+      </Dialog>
     </template>
 
     <template v-else-if="oDesk.layerView === 'blend'">
       <header><h2>Mezcla</h2><span class="whom">{{ oLayer.name }}</span><button type="button" class="done" @click="oDesk.layerView = 'list'">Listo</button></header>
-      <div class="strip acts" role="radiogroup" aria-label="Modo de mezcla">
+      <div class="strip chips" role="radiogroup" aria-label="Modo de mezcla">
         <button v-for="oOne in BLEND_LIST" :key="oOne.id" type="button" role="radio" :aria-checked="oOne.id === oLayer.blend" @click="setBlend(oOne.id)">{{ oOne.name }}</button>
       </div>
-      <div class="line">
+      <div class="line place">
         <span>Opacidad</span>
         <Ruler label="Opacidad de la capa" :value="oLayer.opacity" :min="0" :rest="100" unit=" %" @change="change(oLayer, { opacity: $event }, 'Opacidad', 'opacity')" @done="oSession.settle()" />
         <b>{{ oLayer.opacity }}</b>
@@ -203,7 +270,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
 
     <template v-else-if="oDesk.layerView === 'place' && place">
       <header><h2>Colocar</h2><span class="whom">{{ oLayer.name }}</span><button type="button" class="done" @click="oDesk.layerView = 'list'">Listo</button></header>
-      <div class="strip acts">
+      <div class="strip chips">
         <button v-for="oOne in SIDES" :key="oOne.id" type="button" :aria-pressed="sSide === oOne.id" @click="sSide = oOne.id">{{ oOne.name }}</button>
         <span class="gap" />
         <button type="button" @click="setPlace({ x: 0.5, y: 0.5 }, 'Centrar')">Centrar</button>
@@ -212,7 +279,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
         <button type="button" @click="setPlace({ flipX: !place.flipX }, 'Voltear')">Espejo</button>
         <button type="button" @click="setPlace({ flipY: !place.flipY }, 'Voltear')">Boca abajo</button>
       </div>
-      <div class="line">
+      <div class="line place">
         <template v-if="sSide === 'size'">
           <Ruler label="Tamaño" :value="Math.round(place.w * 100)" :min="3" :max="300" :rest="100" unit=" %" @change="setPlace({ w: $event / 100 }, 'Cambiar el tamaño', 'size')" @done="oSession.settle()" /><b>{{ Math.round(place.w * 100) }} %</b>
         </template>
@@ -236,7 +303,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
 </template>
 
 <style scoped>
-.layers { display: flex; flex-direction: column; }
+.layers { display: flex; flex-direction: column; min-height: 172px; }
 header { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 12px 0 var(--edge); }
 h2 { margin-right: auto; font-size: var(--t-body); font-weight: 700; }
 header button, .add { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; font-weight: 600; font-size: 0.9375rem; cursor: pointer; }
@@ -244,32 +311,42 @@ header button, .add { display: flex; align-items: center; gap: 4px; height: 44px
 .apart, .done { color: var(--accent-soft); }
 .whom { margin-right: auto; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); color: var(--ink-soft); }
 header:has(.whom) h2 { margin: 0; }
-.list { max-height: 182px; margin: 0 8px; overflow-y: auto; overscroll-behavior: contain; }
-li { display: flex; align-items: center; height: 52px; border-radius: var(--r-control); }
-li.on { background: var(--well); }
-li.held { outline: 2px solid var(--accent); outline-offset: -2px; }
-li.dim .pick { opacity: 0.55; }
-.pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; text-align: left; }
-.thumb { flex: none; display: grid; place-items: center; width: 36px; height: 36px; background: #4a4a4a center / cover; color: #fff; }
-.thumb.whole { background-size: contain; background-repeat: no-repeat; }
-.words { min-width: 0; display: grid; line-height: 1.2; }
-.words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.words b { font-weight: 600; }
-.words span { font-size: 0.8125rem; color: var(--ink-soft); }
-input.name { flex: 1; min-width: 0; height: 40px; padding: 0 10px; border: 0; border-radius: var(--r-control); background: #111; font-size: 1rem; }
-.shut { color: var(--accent-soft); }
-.grip { display: grid; place-items: center; width: 40px; height: 100%; color: #9a9a9a; cursor: grab; touch-action: none; }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line > span { flex: none; width: 66px; color: var(--ink-soft); font-size: 0.9375rem; }
-.line > b { flex: none; min-width: 34px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-.acts { align-items: center; gap: 6px; height: 50px; padding: 0 12px; }
-.acts button { flex: none; height: 40px; padding: 0 12px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
-.acts button:disabled { opacity: 0.35; }
-.acts [aria-pressed='true'], .acts [aria-checked='true'] { background: var(--ink); color: #1a1a1a; }
+.line { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 var(--edge) 0 8px; }
+.line > :deep(.icon) + .icon { margin-left: -8px; }
+.line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
+.line > b { flex: none; min-width: 30px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lit { color: var(--accent-soft); }
+.place { padding-left: var(--edge); }
+/* As in the bar of tools: each thing with its drawing and its name, and all of them in sight */
+.acts { display: flex; height: 50px; padding: 0 6px; }
+.acts > * { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border-radius: var(--r-control); color: #dcdcdc; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.acts > :has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
+.acts > :active:not(:disabled) { background: var(--well); }
+.acts > :disabled { opacity: 0.35; cursor: default; }
+.acts span { font-size: 0.75rem; font-stretch: 78%; font-weight: 500; white-space: nowrap; }
+.tall { height: 94px; padding: 0 12px 10px; gap: 8px; align-items: stretch; }
+.tall > * { background: var(--well); }
+.tall span { font-size: 0.8125rem; font-stretch: 86%; font-weight: 600; }
+.gather { display: flex; flex-direction: column; gap: 4px; height: 94px; padding: 6px var(--edge) 0; }
+.gather p { font-size: var(--t-small); color: var(--ink-soft); }
+.gather div { display: flex; gap: 8px; }
+.gather button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 46px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 650; }
+.gather .yes { background: #f2f2f2; color: #1a1a1a; }
+.gather button:disabled { opacity: 0.4; }
+.chips { align-items: center; gap: 6px; height: 50px; padding: 0 12px; }
+.chips button { flex: none; height: 40px; padding: 0 12px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
+.chips button:disabled { opacity: 0.35; }
+.chips [aria-pressed='true'], .chips [aria-checked='true'] { background: var(--ink); color: #1a1a1a; }
 .gap { flex: none; width: 1px; height: 24px; margin: 0 4px; background: #555; }
+.naming { display: flex; gap: 8px; margin-top: 4px; }
+.naming input { flex: 1; min-width: 0; height: 52px; padding: 0 14px; border: 0; border-radius: var(--r-control); background: #1a1a1a; }
+.naming button { padding: 0 20px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 @media (min-width: 1000px) {
-  header, .line { padding: 0; }
-  .list { max-height: none; margin: 0 -8px; }
-  .acts { flex-wrap: wrap; height: auto; padding: 4px 0; }
+  .layers { min-height: 0; }
+  header, .line, .place, .gather { padding-left: 0; padding-right: 0; }
+  .acts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; height: auto; padding: 4px 0; }
+  .acts > * { height: 56px; }
+  .acts > :hover:not(:disabled) { background: var(--well); }
+  .chips { flex-wrap: wrap; height: auto; padding: 4px 0; }
 }
 </style>

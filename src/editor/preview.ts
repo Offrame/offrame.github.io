@@ -11,19 +11,22 @@ import { Renderer, type Around, type Drawn } from '../engine/renderer'
 import { scanOf, SILENT } from '../engine/tone'
 import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Back, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
-import { closeFixes, openFixes, openPhoto } from '../project/photos'
+import { asSeen, boxAround, fadedOf } from '../project/groups'
+import { closeFixes, fillingFrom, openFixes, openPhoto } from '../project/photos'
 import { boundsOf, grownIn, type Ink, type RubInk } from '../ink/ink'
 import { sizeFor } from '../engine/sheets'
 import { paintMark } from '../ink/paint'
 import { paintSticker, type Dress } from '../sticker/sticker'
 import { areReady, openFonts } from '../text/fonts'
-import { paintText } from '../text/paint'
+import { layoutFor, marginOf, paintText } from '../text/paint'
 import type { TextBody } from '../text/style'
 import { dotsUnder, LiveSheet, Patches, unitsUnder, type Grid } from './live'
 import { paletteOf } from './palette'
 import { viewOf, type Camera, type Size } from './view'
 
 const COPY_SIDE = 2048
+/** Side of the picture of a layer in the panel. */
+const FACE = 112
 export const SQUARE = 156
 function squareOf(oFrom: OffscreenCanvas | HTMLCanvasElement, bWide: boolean): HTMLCanvasElement {
   const oSquare = document.createElement('canvas')
@@ -31,17 +34,6 @@ function squareOf(oFrom: OffscreenCanvas | HTMLCanvasElement, bWide: boolean): H
   const iSide = Math.min(oFrom.width, oFrom.height)
   penOf(oSquare, bWide).drawImage(oFrom, (oFrom.width - iSide) / 2, (oFrom.height - iSide) / 2, iSide, iSide, 0, 0, SQUARE, SQUARE)
   return oSquare
-}
-/** A photo that fills the letters of a text, no larger than needed. */
-export async function fillingFrom(sPicture: string, iLongest: number, bWide: boolean): Promise<HTMLCanvasElement> {
-  const oBitmap = await openPhoto(sPicture)
-  const fScale = Math.min(1, iLongest / Math.max(oBitmap.width, oBitmap.height))
-  const oSheet = document.createElement('canvas')
-  oSheet.width = Math.max(1, Math.round(oBitmap.width * fScale))
-  oSheet.height = Math.max(1, Math.round(oBitmap.height * fScale))
-  penOf(oSheet, bWide).drawImage(oBitmap, 0, 0, oSheet.width, oSheet.height)
-  oBitmap.close()
-  return oSheet
 }
 const MASK_SIDE = 1536
 const STILL = 260
@@ -179,8 +171,9 @@ export class Preview {
     this.oRenderer.resize(Math.max(1, Math.round(oStage.w * this.fDots)), Math.max(1, Math.round(oStage.h * this.fDots)))
     this.paint()
   }
-  show(oDoc: Doc): void {
+  show(oWhole: Doc): void {
     if (this.rehearsing) return
+    const oDoc = asSeen(oWhole)
     this.doc = oDoc
     this.oRub = null
     for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo') void this.load(oLayer)
@@ -376,6 +369,35 @@ export class Preview {
     return (await this.pieceOf(oLayer)).thumb
   }
 
+  // ---- Small pictures of them -----------------------------------------------------------------
+
+  /** What some layers show together, from front to back, cut close around them. Nothing if there is nothing to see. */
+  async faceOfAll(aFront: Layer[]): Promise<string> {
+    const aLayers = [...aFront].reverse().filter(({ hidden: bHidden }) => !bHidden || aFront.length === 1)
+    for (const oLayer of aLayers) await (oLayer.kind === 'photo' ? this.load(oLayer) : oLayer.kind === 'sticker' ? this.pieceOf(oLayer) : oLayer.kind === 'text' ? openFonts(oLayer.text) : undefined)
+    const oAround = boxAround(this.doc, aLayers)
+    const oBox = oAround && overlap(oAround, WHOLE)
+    if (!oBox || this.bGone || this.rehearsing || this.oLive.busy) return ''
+    const fAspect = aspectOf(this.doc)
+    const fSide = Math.max(oBox.w * fAspect, oBox.h) * 1.08
+    const oView = { x: oBox.x + oBox.w / 2 - fSide / fAspect / 2, y: oBox.y + oBox.h / 2 - fSide / 2, w: fSide / fAspect, h: fSide }
+    this.oRenderer.draw(aLayers.flatMap((oLayer) => (oLayer.kind === 'adjust' ? [] : (this.drawn({ ...oLayer, opacity: 100 }, false) ?? []))).map((oDrawn) => ({ ...oDrawn, faded: undefined })), { view: oView, aspect: fAspect })
+    const oFace = document.createElement('canvas')
+    oFace.width = oFace.height = FACE
+    penOf(oFace, this.bWide).drawImage(this.oCanvas, 0, 0, FACE, FACE)
+    this.paint()
+    return oFace.toDataURL()
+  }
+  /** The start of a text, so that it can be read in so little room. */
+  async faceOfText({ text: { words: sWords, style: oStyle } }: TextLayer): Promise<string> {
+    const oBody: TextBody = { words: (sWords.trim().split(/\s+/)[0] || sWords).slice(0, 4), style: { ...oStyle, bend: 0, ...(oStyle.fill.kind === 'picture' && { fill: { kind: 'colour', colour: '#ffffff' } }) }, spans: [] }
+    await openFonts(oBody)
+    const oLayout = layoutFor(oBody)
+    const { x, y } = marginOf(oBody, oLayout)
+    const fWide = oLayout.wide + x * 2
+    return paintText(oBody, Math.round(Math.min(FACE, (FACE * fWide) / (oLayout.high + y * 2))), false).toDataURL()
+  }
+
   // ---- Drawings --------------------------------------------------------------------------------
 
   /** A new stroke is painted on top of the ones that there were: a drawing with a hundred takes no longer than one with two. */
@@ -476,7 +498,8 @@ export class Preview {
   /** Whether nothing that is seen is above a layer. */
   private isTop(sLayer?: string): boolean {
     const aSeen = this.doc.layers.filter((oLayer) => !oLayer.hidden)
-    return !aSeen.some(({ id: sId }) => sId === sLayer) || aSeen.at(-1)?.id === sLayer
+    const oLast = aSeen.at(-1)
+    return !aSeen.some(({ id: sId }) => sId === sLayer) || (oLast?.id === sLayer && !fadedOf(this.doc, oLast))
   }
   /** Nothing is going to be drawn for now. */
   restLive(): void {
@@ -607,7 +630,7 @@ export class Preview {
   private drawn(oLayer: Layer, bDetail: boolean): Drawn | null {
     const oLook = lookIn(this.doc, oLayer)
     const oMask = this.maskOf(oLayer)
-    const oShared = { look: oLook, mask: oMask && { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
+    const oShared = { look: oLook, faded: fadedOf(this.doc, oLayer), mask: oMask && { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
     if (oLayer.kind === 'adjust') return oShared
     if (oLayer.kind === 'text') {
       const oTexture = this.textOf(oLayer)
@@ -658,7 +681,7 @@ export class Preview {
   private liveDrawn(): Drawn | undefined {
     const { among: oAmong, texture: oTexture } = this.oLive
     if (!oAmong || !oTexture) return undefined
-    return { texture: oTexture, look: { box: viewOf(this.camera, this.doc, this.oStage), opacity: oAmong.opacity, blend: oAmong.blend, tone: oAmong.tone ?? SILENT } }
+    return { texture: oTexture, faded: fadedOf(this.doc, this.doc.layers.find(({ id: sId }) => sId === oAmong.above)), look: { box: viewOf(this.camera, this.doc, this.oStage), opacity: oAmong.opacity, blend: oAmong.blend, tone: oAmong.tone ?? SILENT } }
   }
   paint(): void {
     cancelAnimationFrame(this.iFrame)
@@ -702,7 +725,7 @@ export class Preview {
   /** Shows a document that is not the one of the project, from where it is asked. */
   rehearse(oDoc: Doc, oCamera: Camera): void {
     this.rehearsing = true
-    this.doc = oDoc
+    this.doc = asSeen(oDoc)
     this.camera = oCamera
     this.paintSoon()
   }

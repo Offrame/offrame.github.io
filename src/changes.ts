@@ -6,6 +6,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.12', title: 'Capas más cómodas, grupos y fusionar', what: ['Las capas van en fila, con su imagen: mantén pulsada una para cambiarla de sitio', 'Agrupar: varias capas se mueven, se ocultan y se atenúan a la vez', 'Fusionar varias capas en una sola imagen', 'El PSD conserva los grupos', 'Despiece está ahora sobre la foto'] },
   { name: '0.11', title: 'Dibujar con más fluidez', what: ['Dibujar, borrar con la goma, censurar y clonar van mucho más fluidos', 'Dos toques en un círculo de Ajustar lo devuelven a cero', 'Ajustar, Filtros y Texto ocupan menos, y la foto se ve más grande', 'Se avisa mientras se abre una foto, y de que las de iCloud tardan más'] },
   { name: '0.10', title: 'Llevar un proyecto a otro dispositivo', what: ['Llevar un proyecto a otro dispositivo en un archivo cifrado con tu contraseña', 'Traer esos archivos desde Proyectos', 'Arreglado: salir mientras se rellena ya no puede dejar un proyecto sin su foto', 'Arreglado: deshacer un texto lo quita entero, no letra a letra'] },
   { name: '0.9', title: 'Plantillas y PSD', what: ['Plantillas: guarda cualquier diseño y úsalo otra vez con otras fotos', 'Exportar en PSD con las capas por separado, para Photoshop y otros programas', 'Cambiar el nombre de los proyectos'] },

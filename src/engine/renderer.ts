@@ -3,7 +3,7 @@
 import { inset, spotsOf, type Shape } from '../collage/grid'
 import { widen } from './colour'
 import { BLENDS, CORNERS, follow, intoLayer, ontoDoc, WHOLE, type Blend, type Box, type Spot, type Stand } from './recipe'
-import { BLUR, LAYER, MEASURE, SHOW, SPLIT, VERTEX } from './shaders'
+import { BLUR, COPY, LAYER, MEASURE, SHOW, SPLIT, VERTEX } from './shaders'
 import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
 export type Picture = TexImageSource
@@ -43,6 +43,14 @@ export interface Drawn {
   part?: Box
   /** One that is of the page stays where it is when the layer moves. */
   mask?: { texture: WebGLTexture; inverse: boolean; page?: boolean }
+  /** The group that it is in, when what all of them do together is seen only in part. */
+  faded?: Faded
+}
+/** Those of a group go one after another. */
+export interface Faded {
+  id: string
+  /** From 0 to 1. */
+  share: number
 }
 export interface View {
   /** The piece of the document that the canvas shows. */
@@ -243,7 +251,18 @@ export class Renderer {
     const iLast = aLayers.findLastIndex((oDrawn) => !oDrawn.texture && !oDrawn.around && reachAround(oDrawn.look) > 0)
     let [oSmallFrom, oSmallTo] = iLast < 0 ? [] : this.smallSheets(fAspect)
     if (oSmallFrom) this.clear(oSmallFrom)
+    let oFaded: Faded | undefined
+    /** What there was before the group is kept and, when it ends, part of it comes back. */
+    const change = (oNext?: Faded): void => {
+      for (const [oNow, aPile] of [[oFrom, this.aSheets], [oSmallFrom, this.aSmall]] as [Sheet | undefined, Sheet[]][]) {
+        if (!oNow) continue
+        if (oFaded) this.bringBack(aPile[2], oNow, 1 - oFaded.share)
+        if (oNext) this.keep(oNow, (aPile[2] ??= this.sheet(oNow.w, oNow.h)))
+      }
+      oFaded = oNext
+    }
     aLayers.forEach((oDrawn, iLayer) => {
+      if (oDrawn.faded?.id !== oFaded?.id) change(oDrawn.faded)
       let oAround = oDrawn.around
       const bOwn = !oDrawn.texture && !oAround && reachAround(oDrawn.look) > 0
       if (bOwn && oSmallFrom) oAround = this.around(oSmallFrom.texture, oSmallFrom.w, oSmallFrom.h, reachAround(oDrawn.look))
@@ -253,7 +272,23 @@ export class Renderer {
       }
       if (bOwn) this.forgetAround(oAround)
     })
+    if (oFaded) change()
     this.show(oFrom, oView, fAspect, oScreen)
+  }
+  private keep(oFrom: Sheet, oTo: Sheet): void {
+    const oGl = this.gl
+    oGl.bindFramebuffer(oGl.READ_FRAMEBUFFER, oFrom.frame)
+    oGl.bindFramebuffer(oGl.DRAW_FRAMEBUFFER, oTo.frame)
+    oGl.blitFramebuffer(0, 0, oFrom.w, oFrom.h, 0, 0, oTo.w, oTo.h, oGl.COLOR_BUFFER_BIT, oGl.NEAREST)
+  }
+  /** Mixes what there was with what there is: `fShare` of the first and the rest of the second. */
+  private bringBack(oWas: Sheet, oNow: Sheet, fShare: number): void {
+    const oGl = this.gl
+    oGl.enable(oGl.BLEND)
+    oGl.blendColor(0, 0, 0, fShare)
+    oGl.blendFunc(oGl.CONSTANT_ALPHA, oGl.ONE_MINUS_CONSTANT_ALPHA)
+    this.pass(COPY, oWas.texture, oNow)
+    oGl.disable(oGl.BLEND)
   }
   private clear(oSheet: Sheet): void {
     const oGl = this.gl

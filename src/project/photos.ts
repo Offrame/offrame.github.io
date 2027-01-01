@@ -1,7 +1,7 @@
 /* A photo on its way in: it is opened to know its size, and kept sealed exactly as it came. */
 
 import type { PhotoOutput } from '../engine/export-photo'
-import { isLively } from '../engine/colour'
+import { isLively, penOf } from '../engine/colour'
 import type { OpenFix } from '../fill/patch'
 import { readFacts, type Facts } from './facts'
 import type { Fix } from './model'
@@ -58,6 +58,17 @@ export async function openPhoto(sId: string): Promise<ImageBitmap> {
   const oKept = await getPicture<PictureNote>(sId)
   if (!oKept) throw new Error('Falta una de las fotos de este proyecto.')
   return createImageBitmap(new Blob([oKept.bytes], { type: oKept.note.type }))
+}
+/** A photo that fills the letters of a text, no larger than needed. */
+export async function fillingFrom(sPicture: string, iLongest: number, bWide: boolean): Promise<HTMLCanvasElement> {
+  const oBitmap = await openPhoto(sPicture)
+  const fScale = Math.min(1, iLongest / Math.max(oBitmap.width, oBitmap.height))
+  const oSheet = document.createElement('canvas')
+  oSheet.width = Math.max(1, Math.round(oBitmap.width * fScale))
+  oSheet.height = Math.max(1, Math.round(oBitmap.height * fScale))
+  penOf(oSheet, bWide).drawImage(oBitmap, 0, 0, oSheet.width, oSheet.height)
+  oBitmap.close()
+  return oSheet
 }
 /** Everything that was put right in a photo, ready to be painted on it. */
 export const openFixes = async (aFixes: Fix[] = []): Promise<OpenFix[]> => {
