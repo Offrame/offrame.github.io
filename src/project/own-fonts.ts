@@ -30,6 +30,11 @@ export const loadFonts = (): Promise<void> =>
     throw oError
   }))
 
+/** Fonts that have come inside a project: they are looked for again. */
+export async function bringFonts(): Promise<void> {
+  oLoading = undefined
+  await loadFonts()
+}
 /** Everything has been deleted, and the fonts with it. */
 export function dropFonts(): void {
   ownFonts.value.forEach(({ id: sId }) => takeFontAway(sId))

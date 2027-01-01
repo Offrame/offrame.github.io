@@ -21,14 +21,16 @@ async function bring(oSession: Session, aFiles: File[]): Promise<Ready[]> {
   return aReady
 }
 /** The first one goes where it is asked for, and the rest wherever there is room. */
-export async function fillCell(oSession: Session, sCell: string, aFiles: File[]): Promise<void> {
+export const fillCell = (oSession: Session, sCell: string, aFiles: File[]): Promise<void> => oSession.during(fillWith(oSession, sCell, aFiles))
+async function fillWith(oSession: Session, sCell: string, aFiles: File[]): Promise<void> {
   const [oFirst, ...aRest] = await bring(oSession, aFiles)
   if (!oFirst) return
   const bChange = !!photoAt(oSession.doc.value, sCell)
   const oNew = putPhoto(oSession.doc.value, sCell, oFirst)
   oSession.edit(aRest.length ? addPhotos(oNew, aRest) : oNew, bChange ? 'Cambiar la foto' : 'Poner una foto')
 }
-export async function addToPage(oSession: Session, aFiles: File[]): Promise<void> {
+export const addToPage = (oSession: Session, aFiles: File[]): Promise<void> => oSession.during(addMore(oSession, aFiles))
+async function addMore(oSession: Session, aFiles: File[]): Promise<void> {
   const { grid: oGrid } = oSession.doc.value
   if (!oGrid) return
   const iRoom = MOST_CELLS - oGrid.cells.filter(({ id: sId }) => photoAt(oSession.doc.value, sId)).length

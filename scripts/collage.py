@@ -6,6 +6,7 @@
 import io
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -184,6 +185,9 @@ with sync_playwright() as p:
     for _ in range(4):
         oPage.get_by_role('button', name='Deshacer').click()
     shot('c6-deshecho')
+    assert apart(oSeen, look()) > 2, 'Undoing has changed nothing'
+    for _ in range(4):
+        oPage.get_by_role('button', name='Rehacer').click()
 
     # The design is kept and used again with other photos: what is written stays
     oPage.get_by_role('button', name='Exportar').click()
@@ -204,6 +208,42 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Borrar').click()
     oPage.get_by_role('button', name='Borrar «').click()
     expect(oPage.get_by_text('Todavía no hay ninguna')).to_be_visible()
+
+    # A project is taken to another device in a file that only opens with its password
+    oPage.get_by_role('button', name='Volver al menú').click()
+    oPage.get_by_role('button', name='Proyectos 2 guardados').click()
+    oPage.get_by_role('button', name='Opciones de').last.click()
+    oPage.get_by_role('button', name='Llevar a otro dispositivo').click()
+    oPage.get_by_label('Contraseña').fill('montañas 27')
+    oPage.get_by_role('button', name='Crear').click()
+    shot('c9-archivo')
+    with oPage.expect_download() as oWait:
+        oPage.get_by_role('button', name='Guardar el archivo').click()
+    sFile = oWait.value.suggested_filename
+    assert sFile.startswith('Collage del ') and sFile.endswith('.offrame'), sFile
+    oCopy = Path(tempfile.mkdtemp()) / sFile
+    oWait.value.save_as(oCopy)
+    aBytes = oCopy.read_bytes()
+    assert not any(sClue in aBytes for sClue in (b'JFIF', b'WEBP', b'RIFF', 'Montañas'.encode(), b'layers')), 'The file says something to whoever does not have the password'
+    oOther = oBrowser.new_context(viewport={'width': 1300, 'height': 820})
+    oOther.set_default_timeout(90_000)
+    oDesk = oOther.new_page()
+    oDesk.on('pageerror', lambda oError: aErrors.append(str(oError)))
+    oDesk.goto(PAGE)
+    oDesk.get_by_role('button', name='Proyectos').click()
+    oDesk.get_by_label('Traer un proyecto de otro dispositivo').set_input_files(oCopy)
+    oDesk.get_by_label('Contraseña').fill('montanas 27')
+    oDesk.get_by_role('button', name='Abrir').click()
+    expect(oDesk.get_by_role('alert')).to_have_text('La contraseña no es esa.')
+    oDesk.get_by_label('Contraseña').fill('montañas 27')
+    oDesk.get_by_role('button', name='Abrir').click()
+    oDesk.locator('.open').click()
+    expect(oDesk.locator('.list li', has_text='Montañas')).to_be_visible()
+    expect(oDesk.get_by_text('Abriendo la foto')).to_have_count(0)
+    if SHOTS:
+        oDesk.wait_for_timeout(1500)
+        oDesk.screenshot(path=SHOTS / 'c10-traido.png')
+    print('It opens in another device with its password, and not without it')
 
     print('Errors in the console:', aErrors)
     assert not aErrors

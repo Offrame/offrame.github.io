@@ -148,10 +148,12 @@ h1 { font-size: 1.375rem; font-weight: 700; font-stretch: 112%; letter-spacing: 
 .collage .say { flex: 1; align-self: flex-end; display: grid; gap: 8px; padding: 0 12px 16px 18px; }
 .collage b { font-size: 1.75rem; font-weight: 750; font-stretch: 112%; letter-spacing: -0.02em; line-height: 1; }
 .collage .say span { font-size: var(--t-small); line-height: 1.3; color: var(--ink-soft); }
-.frames { display: grid; grid-template: 84px minmax(0, 1fr) / 118px 75px; gap: 5px; width: 214px; padding: 8px; }
-.frames img { width: 100%; height: 100%; object-fit: cover; }
-.frames img:nth-child(2) { height: 48px; }
-.frames img:nth-child(4) { margin-top: -36px; height: calc(100% + 36px); }
+.frames { display: grid; grid-template: 48px 31px minmax(0, 1fr) / 118px 75px; gap: 5px; flex: none; width: 214px; height: 148px; padding: 8px; }
+.frames img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.frames img:nth-child(1) { grid-area: 1 / 1 / 3 / 2; }
+.frames img:nth-child(2) { grid-area: 1 / 2; }
+.frames img:nth-child(3) { grid-area: 3 / 1; }
+.frames img:nth-child(4) { grid-area: 2 / 2 / 4 / 3; }
 
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pair button { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 8px 16px; border-radius: var(--r-panel); background: var(--paper); font-weight: 650; line-height: 1.2; text-align: left; }

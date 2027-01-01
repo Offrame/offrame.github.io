@@ -34,7 +34,7 @@ async function put(oSession: Session, oPreview: Preview | null, oLayer: PhotoLay
 export async function takeAway(oSession: Session, oDesk: Desk, oPreview: Preview | null, oLayer: PhotoLayer, oPass: Pass, iSeed = 1, aBefore = oLayer.fixes ?? []): Promise<void> {
   oDesk.erase.busy = true
   try {
-    const sFace = await put(oSession, oPreview, oLayer, aBefore, iSeed === 1 ? 'Borrar de la foto' : 'Probar otro relleno', (oPhoto, aFixes) => fillPatch(oPhoto, aFixes, oPass, iSeed, isWide(oSession.doc.value)))
+    const sFace = await oSession.during(put(oSession, oPreview, oLayer, aBefore, iSeed === 1 ? 'Borrar de la foto' : 'Probar otro relleno', (oPhoto, aFixes) => fillPatch(oPhoto, aFixes, oPass, iSeed, isWide(oSession.doc.value))))
     oDesk.erase.last = sFace ? { pass: oPass, seed: iSeed, before: aBefore, face: sFace } : null
   } catch (oError) {
     sayError(oError)
@@ -61,5 +61,5 @@ export function copyOver(oSession: Session, oDesk: Desk, oPreview: Preview | nul
       oPreview?.drawLive(null)
       oDesk.erase.busy = false
     })
-  return oLastCopy
+  return oSession.during(oLastCopy)
 }

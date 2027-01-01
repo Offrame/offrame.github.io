@@ -10,6 +10,7 @@ import { maskSheet } from '../engine/mask'
 import { WHOLE } from '../engine/recipe'
 import { Renderer } from '../engine/renderer'
 import { SILENT } from '../engine/tone'
+import { handOver } from '../lib/handover'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
 import { paintInk } from '../ink/paint'
 import { aspectOf, isWide, masksPage, picturesIn, sheetRatio, type Doc, type StickerLayer, type TextLayer } from '../project/model'
@@ -218,17 +219,11 @@ async function save(): Promise<void> {
   const oFile = oReady.value
   if (!oFile) return
   try {
-    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [oFile] })) await navigator.share({ files: [oFile] })
-    else {
-      const sAddress = URL.createObjectURL(oFile)
-      Object.assign(document.createElement('a'), { href: sAddress, download: oFile.name }).click()
-      setTimeout(() => URL.revokeObjectURL(sAddress), 60_000)
-    }
+    if (!(await handOver(oFile))) return
     say('Foto lista')
     emit('close')
   } catch (oError) {
-    // Closing the menu of the phone without choosing anything is not a failure
-    if ((oError as Error).name !== 'AbortError') sayError(oError)
+    sayError(oError)
   }
 }
 </script>

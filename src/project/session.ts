@@ -4,7 +4,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { History, type PackedHistory } from './history'
 import { findLayer, newDoc, newId, picturesOf, renamePictures, type Doc, type Layer } from './model'
-import type { FreshPicture } from './photos'
+import { allKept, type FreshPicture } from './photos'
 import { allCards, dropPictures, getPicture, getProject, pictureIds, putPicture, putProject } from './vault'
 
 export interface Card {
@@ -43,6 +43,9 @@ export class Session {
   private oHistory: History
   private sThumb: string
   private iTimer = 0
+  private iTries = 0
+  private oWorks = new Set<Promise<unknown>>()
+  private bClosed = false
   private oSaving: Promise<void> = Promise.resolve()
 
   private constructor(readonly id: string, sName: string, private iCreated: number, oHistory: History, sSelected?: string, sThumb = '') {
@@ -80,8 +83,20 @@ export class Session {
     return new Session(sId, oSaved.name, oSaved.created, oHistory, oSaved.selected, oCard?.thumb)
   }
 
+  /** Something that takes a while and ends in the project: closing it waits for it. */
+  during<T>(oWork: Promise<T>): Promise<T> {
+    this.oWorks.add(oWork)
+    return oWork.finally(() => this.oWorks.delete(oWork))
+  }
+  /** Everything is kept and, from here on, nothing changes: what came later would lead to pictures that are gone. */
+  async close(): Promise<void> {
+    await Promise.race([Promise.allSettled(this.oWorks), new Promise((fnDone) => setTimeout(fnDone, 12_000))])
+    this.bClosed = true
+    await this.flush()
+    await this.sweep().catch(() => {})
+  }
   edit(oDoc: Doc, sLabel: string, sJoin = ''): void {
-    if (oDoc === this.doc.value) return
+    if (oDoc === this.doc.value || this.bClosed) return
     this.oHistory.add(oDoc, sLabel, sJoin)
     this.show()
     this.saveSoon()
@@ -134,8 +149,12 @@ export class Session {
       const oBody: SavedProject = { version: 1, name: this.name.value, created: this.iCreated, selected: this.selected.value, history: this.oHistory.pack() }
       const oCard: Card = { id: this.id, name: this.name.value, created: this.iCreated, changed: Date.now(), w, h, layers: aLayers.length, thumb: this.sThumb }
       try {
+        // A project never leads to a photo that is not kept yet: the phone may close the page in between
+        await allKept()
         await putProject(this.id, oBody, oCard)
         if (!this.iTimer) this.state.value = 'saved'
+        // The photos were still being opened: in the list it would have no picture
+        if (!this.iTimer && !this.sThumb && this.snap && this.iTries++ < 30) this.iTimer = window.setTimeout(() => void this.save(), SAVE_AFTER)
       } catch (oError) {
         this.why.value = oError instanceof Error ? oError.message || oError.name : String(oError)
         this.state.value = 'failed'

@@ -128,6 +128,8 @@ export class Preview {
   /** The last copy that was seen of each layer. */
   private mFaces = new Map<string, string>()
   private oQueue: Promise<void> = Promise.resolve()
+  /** Photos that could not be opened. */
+  private oLost = new Set<string>()
   private oBack: { of: Back; aspect: number; texture: WebGLTexture } | null = null
   private mLoading = new Map<string, Promise<void>>()
   private mMasks = new Map<string, MaskCopy>()
@@ -216,7 +218,7 @@ export class Preview {
   }
   private load(oLayer: PhotoLayer): Promise<void> {
     const sFace = faceOf(oLayer)
-    if (this.mCopies.has(sFace)) return Promise.resolve()
+    if (this.mCopies.has(sFace) || this.oLost.has(oLayer.picture)) return Promise.resolve()
     let oLoading = this.mLoading.get(sFace)
     if (!oLoading) {
       // One after another: several large photos open at once are more than a phone can take
@@ -227,7 +229,12 @@ export class Preview {
         if (this.bGone) oBitmap.close()
         else this.take(sFace, oBitmap, aFixes)
       })
-        .catch((oError: Error) => this.tell.missing(oError.message))
+        .catch((oError: Error) => {
+          // It is not waited for any more: what there is can be seen, and the layer can be taken away
+          this.oLost.add(oLayer.picture)
+          this.tell.missing(oError.message)
+          this.tell.ready()
+        })
         .finally(() => this.mLoading.delete(sFace))
       this.mLoading.set(sFace, (this.oQueue = oLoading))
     }
@@ -270,7 +277,7 @@ export class Preview {
     return this.mCopies.get(faceOf(oLayer))?.thumb
   }
   get loading(): boolean {
-    return this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !this.copyOf(oLayer))
+    return this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !this.oLost.has(oLayer.picture) && !this.copyOf(oLayer))
   }
 
   /** The colours that there are most of in the photo of the project. */

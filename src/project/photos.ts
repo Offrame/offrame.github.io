@@ -23,6 +23,9 @@ export interface FreshPicture {
 }
 /** What has been added but is not written yet, so that it can already be used. */
 const mOnTheWay = new Map<string, Blob>()
+const oKeeping = new Set<Promise<void>>()
+/** Resolves when everything that was being written is written, or could not be. */
+export const allKept = (): Promise<unknown> => Promise.allSettled(oKeeping)
 /** And what is already open: the first to ask for it takes it, so that no photo is opened twice. */
 const mOpen = new Map<string, ImageBitmap>()
 
@@ -36,7 +39,11 @@ export async function takePhoto(oFile: File, sId: string, sOwner: string, bOpen 
   mOnTheWay.set(sId, oFile)
   if (bOpen) mOpen.set(sId, oBitmap)
   else oBitmap.close()
-  const oKept = putPicture(sId, sOwner, oNote, oBytes).finally(() => mOnTheWay.delete(sId))
+  const oKept = putPicture(sId, sOwner, oNote, oBytes).finally(() => {
+    mOnTheWay.delete(sId)
+    oKeeping.delete(oKept)
+  })
+  oKeeping.add(oKept)
   return { id: sId, note: oNote, kept: oKept }
 }
 
@@ -53,7 +60,11 @@ export async function openPhoto(sId: string): Promise<ImageBitmap> {
   return createImageBitmap(new Blob([oKept.bytes], { type: oKept.note.type }))
 }
 /** Everything that was put right in a photo, ready to be painted on it. */
-export const openFixes = (aFixes: Fix[] = []): Promise<OpenFix[]> => Promise.all(aFixes.map(async ({ picture: sPicture, box: oBox }) => ({ image: await openPhoto(sPicture), box: oBox })))
+export const openFixes = async (aFixes: Fix[] = []): Promise<OpenFix[]> => {
+  // If one is missing, the photo is seen without it: that is better than not seeing the photo
+  const aOpen = await Promise.all(aFixes.map(({ picture: sPicture, box: oBox }) => openPhoto(sPicture).then((oImage) => ({ image: oImage, box: oBox }), () => null)))
+  return aOpen.filter((oFix) => oFix !== null)
+}
 export const closeFixes = (aFixes: OpenFix[]): void => aFixes.forEach(({ image: oImage }) => oImage.close())
 export const notesOf = async (sId: string): Promise<PictureNote | null> => (await getPicture<PictureNote>(sId))?.note ?? null
 

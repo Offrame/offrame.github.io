@@ -147,7 +147,8 @@ function setKind(sKind: Fill['kind']): void {
     if (!oStyle.value.outlines.length) setStyle({ outlines: [{ colour: colourOf(oFill.value), width: 3 }] }, 'Hueco')
   }
 }
-async function fillWith(oEvent: Event): Promise<void> {
+const fillWith = (oEvent: Event): Promise<void> => oSession.during(fillFrom(oEvent))
+async function fillFrom(oEvent: Event): Promise<void> {
   const oInput = oEvent.target as HTMLInputElement
   const [oFile] = oInput.files ?? []
   oInput.value = ''

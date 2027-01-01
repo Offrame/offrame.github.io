@@ -6,6 +6,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.10', title: 'Llevar un proyecto a otro dispositivo', what: ['Llevar un proyecto a otro dispositivo en un archivo cifrado con tu contraseña', 'Traer esos archivos desde Proyectos', 'Arreglado: salir mientras se rellena ya no puede dejar un proyecto sin su foto', 'Arreglado: deshacer un texto lo quita entero, no letra a letra'] },
   { name: '0.9', title: 'Plantillas y PSD', what: ['Plantillas: guarda cualquier diseño y úsalo otra vez con otras fotos', 'Exportar en PSD con las capas por separado, para Photoshop y otros programas', 'Cambiar el nombre de los proyectos'] },
   { name: '0.8', title: 'Collage', what: ['Collage: de 1 a 12 fotos, con plantillas para cada número', 'Arrastra los bordes para dar más espacio a una foto, y mantén pulsada una para cambiarla de sitio', 'Separación, esquinas, fondo y formato', 'Divide y une huecos para hacer tus plantillas, y guárdalas', 'Cada foto se edita por separado con todas las herramientas'] },
   { name: '0.7', title: 'Borrador y clonar', what: ['Borrador: pinta encima de lo que sobra y se rellena con lo de alrededor, sin IA', 'Si no te gusta el relleno, prueba otro', 'Clonar: copia una parte de la foto en otro sitio', 'La foto original no se toca: los arreglos se quitan cuando quieras'] },

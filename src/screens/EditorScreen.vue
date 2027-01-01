@@ -148,7 +148,8 @@ function openExport(): void {
   bExport.value = true
 }
 
-async function addPhotos(aFiles: File[]): Promise<void> {
+const addPhotos = (aFiles: File[]): Promise<void> => oSession.during(bringPhotos(aFiles))
+async function bringPhotos(aFiles: File[]): Promise<void> {
   for (const oFile of aFiles) {
     try {
       const oPicture = await takePhoto(oFile, newId(), oSession.id)
@@ -176,12 +177,14 @@ const redo = (): void => (oDesk.cut ? oDesk.cut.step(1) : void (oSession.redo() 
 /** While something is being cut out, the way back is the one of the cut. */
 const canUndo = computed(() => (oDesk.cut ? oDesk.cut.canUndo.value && !oDesk.cut.busy.value : oSession.canUndo.value && !oDesk.crop))
 const canRedo = computed(() => (oDesk.cut ? oDesk.cut.canRedo.value && !oDesk.cut.busy.value : oSession.canRedo.value && !oDesk.crop))
+let bLeaving = false
 async function leave(): Promise<void> {
+  if (bLeaving) return
+  bLeaving = true
   if (oDesk.crop) endCrop(true)
   await endCut(true)
-  await oSession.flush()
   // What was cut out and not put anywhere goes away with the tray
-  void oSession.sweep().catch(() => {})
+  await oSession.close()
   emit('leave')
 }
 
@@ -228,7 +231,8 @@ function key(oEvent: KeyboardEvent): void {
 }
 const keyUp = (oEvent: KeyboardEvent): void => {
   if (oEvent.key.toLowerCase() === 'c') bOriginal.value = false
-  oSession.settle()
+  // What is being written is one thing from beginning to end: undoing it does not go letter by letter
+  if (!(oEvent.target as HTMLElement).matches('textarea')) oSession.settle()
 }
 const hide = (): void => {
   if (document.visibilityState === 'hidden') void oSession.flush()
