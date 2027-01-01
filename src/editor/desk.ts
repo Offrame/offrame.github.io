@@ -62,6 +62,11 @@ export const LINES: { id: keyof Curve; name: string; colour: string }[] = [
 export type LayerView = 'list' | 'blend' | 'place' | 'mask'
 export interface Desk {
   tool: ToolId
+  /** Closed, only the photo is left. The tool stays as it was, for when it is opened again. */
+  open: boolean
+  /** Where each group of adjustments was left. */
+  group: number
+  dials: Record<string, string>
   layerView: LayerView
   adjustView: 'dials' | 'bands' | 'curve'
   /** Which of the lines of the curve is in hand. */
@@ -78,7 +83,7 @@ const DESK: InjectionKey<Desk> = Symbol('desk')
 const PREVIEW: InjectionKey<ShallowRef<Preview | null>> = Symbol('preview')
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: 'adjust', layerView: 'list', adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: 'adjust', open: true, group: 0, dials: {}, layerView: 'list', adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -90,6 +95,6 @@ export const useDesk = (): Desk => inject(DESK)!
 export const usePreview = (): ShallowRef<Preview | null> => inject(PREVIEW)!
 
 /** Layers can be moved while the layers are in hand, and not while a mask is being painted. */
-export const canMove = (oDesk: Desk): boolean => (oDesk.wide || oDesk.tool === 'layers') && oDesk.layerView !== 'mask' && !oDesk.apart && !oDesk.crop
-export const isMasking = (oDesk: Desk): boolean => (oDesk.wide || oDesk.tool === 'layers') && oDesk.layerView === 'mask' && !oDesk.crop
+export const canMove = (oDesk: Desk): boolean => oDesk.open && (oDesk.wide || oDesk.tool === 'layers') && oDesk.layerView !== 'mask' && !oDesk.apart && !oDesk.crop
+export const isMasking = (oDesk: Desk): boolean => oDesk.open && (oDesk.wide || oDesk.tool === 'layers') && oDesk.layerView === 'mask' && !oDesk.crop
 export const isCropping = (oDesk: Desk): boolean => !!oDesk.crop

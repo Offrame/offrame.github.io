@@ -1,22 +1,23 @@
 <script setup lang="ts">
-/* Light and colour of the chosen layer. On the phone one control at a time, so that the photo keeps the screen;
-   on a wide screen all of the group at once. */
+/* Light and colour of the chosen layer. On the phone, a row of round controls with their value inside and one long
+   ruler for the one in hand; on a wide screen, all of the group at once. */
 import { computed, ref, watch } from 'vue'
 import { PLAIN, type Recipe } from '../engine/recipe'
 import { changeLayer } from '../project/model'
+import Icon from '../ui/Icon.vue'
 import Ruler from '../ui/Ruler.vue'
 import { CONTROLS, FAMILIES, isTouched, LINES, useDesk, usePreview, useSession, type Control } from './desk'
 
 const oSession = useSession()
 const oDesk = useDesk()
 const oPreview = usePreview()
-const iGroup = ref(0)
-const mChosen = ref<Record<string, string>>({})
 
 const oLayer = computed(() => oSession.layer.value)
 const oRecipe = computed<Recipe>(() => oLayer.value?.recipe ?? PLAIN)
-const oGroup = computed(() => CONTROLS[iGroup.value])
-const oControl = computed(() => oGroup.value.controls.find(({ id: sId }) => sId === mChosen.value[oGroup.value.name]) ?? oGroup.value.controls[0])
+const oGroup = computed(() => CONTROLS[oDesk.group])
+const oControl = computed(() => oGroup.value.controls.find(({ id: sId }) => sId === oDesk.dials[oGroup.value.name]) ?? oGroup.value.controls[0])
+/** Whose light it is only matters when there is more than one. */
+const sWhom = computed(() => (oSession.doc.value.layers.length > 1 ? (oLayer.value?.name ?? '') : ''))
 
 function change(oChange: Partial<Recipe>, sLabel: string, sJoin = ''): void {
   if (oLayer.value) oSession.edit(changeLayer(oSession.doc.value, oLayer.value.id, { recipe: { ...oRecipe.value, ...oChange } }), sLabel, sJoin && `recipe ${oLayer.value.id} ${sJoin}`)
@@ -39,7 +40,7 @@ const isOn = (sView: 'bands' | 'curve'): boolean => isTouched(oRecipe.value, { n
 const iFamily = ref(5)
 const iSide = ref(0)
 const SIDES = ['Tono', 'Saturación', 'Luz']
-const fBand = computed(() => oRecipe.value.bands?.[iFamily.value * 3 + iSide.value] ?? 0)
+const bandOf = (i: number): number => oRecipe.value.bands?.[iFamily.value * 3 + i] ?? 0
 function setBand(fValue: number): void {
   const aBands = oRecipe.value.bands ? [...oRecipe.value.bands] : Array<number>(24).fill(0)
   aBands[iFamily.value * 3 + iSide.value] = fValue
@@ -56,58 +57,59 @@ watch(oLayer, (oNow, oWas) => {
 <template>
   <section class="adjust" aria-label="Ajustar">
     <template v-if="oDesk.adjustView === 'dials'">
-      <div role="tablist" class="strip groups">
-        <button v-for="(oOne, iOne) in CONTROLS" :key="oOne.name" type="button" role="tab" :aria-selected="iOne === iGroup" @click="iGroup = iOne">
+      <div role="tablist" class="groups">
+        <button v-for="(oOne, iOne) in CONTROLS" :key="oOne.name" type="button" role="tab" :aria-selected="iOne === oDesk.group" @click="oDesk.group = iOne">
           {{ oOne.name }}<span v-if="isTouched(oRecipe, oOne)" class="dot" role="img" aria-label="con cambios" />
         </button>
-        <span v-if="oLayer" class="whom">{{ oLayer.name }}</span>
       </div>
+
       <template v-if="oDesk.wide">
+        <p v-if="sWhom" class="whom">{{ sWhom }}</p>
         <div v-for="oOne in oGroup.controls" :key="oOne.id" class="line">
           <span>{{ oOne.name }}</span>
           <Ruler :label="oOne.name" :value="oRecipe[oOne.id]" :min="oOne.min" @change="set(oOne, $event)" @done="oSession.settle()" />
           <b>{{ signed(oRecipe[oOne.id]) }}</b>
         </div>
+        <div class="plain">
+          <button v-for="oOne in oGroup.views" :key="oOne.id" type="button" @click="oDesk.adjustView = oOne.id">{{ oOne.name }}<span v-if="isOn(oOne.id)" class="dot" role="img" aria-label="con cambios" /></button>
+          <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup">Restablecer</button>
+        </div>
       </template>
-      <div class="strip controls" :class="{ few: oDesk.wide }">
-        <template v-if="!oDesk.wide">
-          <button v-for="oOne in oGroup.controls" :key="oOne.id" type="button" :aria-pressed="oOne.id === oControl.id" @click="mChosen[oGroup.name] = oOne.id">
-            <span>{{ oOne.name }}<b v-if="oRecipe[oOne.id]">{{ signed(oRecipe[oOne.id]) }}</b></span>
+
+      <template v-else>
+        <div :key="oGroup.name" class="strip dials">
+          <button v-for="oOne in oGroup.controls" :key="oOne.id" type="button" :aria-pressed="oOne.id === oControl.id" :class="{ set: oRecipe[oOne.id] }" @click="oDesk.dials[oGroup.name] = oOne.id">
+            <b>{{ signed(oRecipe[oOne.id]) }}</b><span>{{ oOne.name }}</span>
           </button>
-        </template>
-        <button v-for="oOne in oGroup.views" :key="oOne.id" type="button" @click="oDesk.adjustView = oOne.id"><span class="view">{{ oOne.name }}<span v-if="isOn(oOne.id)" class="dot" role="img" aria-label="con cambios" /></span></button>
-        <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup"><span>Restablecer</span></button>
-      </div>
-      <div v-if="!oDesk.wide" class="line">
-        <b>{{ signed(oRecipe[oControl.id]) }}</b>
-        <Ruler :label="oControl.name" :value="oRecipe[oControl.id]" :min="oControl.min" @change="set(oControl, $event)" @done="oSession.settle()" />
-      </div>
+          <button v-for="oOne in oGroup.views" :key="oOne.id" type="button" :class="{ set: isOn(oOne.id) }" @click="oDesk.adjustView = oOne.id">
+            <b><span v-if="oOne.id === 'bands'" class="wheel" /><Icon v-else name="curve" :size="22" /></b><span>{{ oOne.name }}</span>
+          </button>
+          <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup"><b><Icon name="undo" :size="20" /></b><span>Restablecer</span></button>
+        </div>
+        <p class="now"><span v-if="sWhom" class="whom">{{ sWhom }}</span><span>{{ oControl.name }}</span><b>{{ signed(oRecipe[oControl.id]) }}</b></p>
+        <div class="long"><Ruler :key="oControl.id" :label="oControl.name" :value="oRecipe[oControl.id]" :min="oControl.min" @change="set(oControl, $event)" @done="oSession.settle()" /></div>
+      </template>
     </template>
 
     <template v-else-if="oDesk.adjustView === 'bands'">
-      <header>
-        <h2>HSL</h2>
-        <button v-for="(sSide, i) in SIDES" :key="sSide" type="button" :aria-pressed="i === iSide" @click="iSide = i">{{ sSide }}</button>
-        <button type="button" class="done" @click="oDesk.adjustView = 'dials'">Listo</button>
-      </header>
+      <header><h2>HSL</h2><button type="button" class="done" @click="oDesk.adjustView = 'dials'">Listo</button></header>
       <div class="families" role="radiogroup" aria-label="Familia de color">
         <button v-for="(oOne, i) in FAMILIES" :key="oOne.name" type="button" role="radio" :aria-checked="i === iFamily" :aria-label="oOne.name" @click="iFamily = i"><span :style="{ background: oOne.colour }" /><i v-if="familyTouched(i)" class="dot" /></button>
       </div>
-      <div class="line">
-        <b>{{ signed(fBand) }}</b>
-        <Ruler :label="`${FAMILIES[iFamily].name}: ${SIDES[iSide]}`" :value="fBand" @change="setBand" @done="oSession.settle()" />
+      <div class="sides">
+        <button v-for="(sSide, i) in SIDES" :key="sSide" type="button" :aria-pressed="i === iSide" @click="iSide = i">{{ sSide }}<b :class="{ set: bandOf(i) }">{{ signed(bandOf(i)) }}</b></button>
       </div>
+      <div class="long"><Ruler :key="`${iFamily} ${iSide}`" :label="`${FAMILIES[iFamily].name}: ${SIDES[iSide]}`" :value="bandOf(iSide)" @change="setBand" @done="oSession.settle()" /></div>
     </template>
 
     <template v-else>
-      <header>
-        <h2>Curva</h2>
+      <header><h2>Curva</h2><button type="button" class="done" @click="oDesk.adjustView = 'dials'">Listo</button></header>
+      <div class="sides">
         <button v-for="oOne in LINES" :key="oOne.id" type="button" :aria-pressed="oOne.id === oDesk.line" :style="{ color: oOne.id === oDesk.line ? oOne.colour : undefined }" @click="oDesk.line = oOne.id">{{ oOne.name }}</button>
-        <button type="button" class="done" @click="oDesk.adjustView = 'dials'">Listo</button>
-      </header>
-      <div class="strip controls">
-        <button v-for="oOne in SHAPES" :key="oOne.name" type="button" @click="change({ curve: { ...oRecipe.curve, all: [...oOne.points] } }, `Curva: ${oOne.name.toLowerCase()}`)"><span class="view">{{ oOne.name }}</span></button>
-        <button v-if="isOn('curve')" type="button" class="back" @click="change({ curve: undefined }, 'Restablecer la curva')"><span>Restablecer</span></button>
+      </div>
+      <div class="plain">
+        <button v-for="oOne in SHAPES" :key="oOne.name" type="button" @click="change({ curve: { ...oRecipe.curve, all: [...oOne.points] } }, `Curva: ${oOne.name.toLowerCase()}`)">{{ oOne.name }}</button>
+        <button v-if="isOn('curve')" type="button" class="back" @click="change({ curve: undefined }, 'Restablecer la curva')">Restablecer</button>
       </div>
       <p class="hint">Toca la línea para añadir un punto y arrástralo. Dos toques en un punto lo quitan.</p>
     </template>
@@ -115,36 +117,50 @@ watch(oLayer, (oNow, oWas) => {
 </template>
 
 <style scoped>
-.adjust { display: flex; flex-direction: column; }
-.groups { gap: 22px; padding: 0 var(--edge); }
-.groups button { display: flex; align-items: center; flex: none; height: 44px; color: var(--ink-soft); font-weight: 500; }
-.groups button[aria-selected='true'] { color: #fff; font-weight: 700; }
+.adjust { display: flex; flex-direction: column; min-height: 224px; }
+.groups { display: flex; justify-content: space-between; padding: 0 var(--edge); }
+.groups button { display: flex; align-items: center; height: 44px; color: #b0b0b0; font-weight: 500; }
+.groups [aria-selected='true'] { color: #fff; font-weight: 700; }
 .dot { flex: none; width: 5px; height: 5px; margin: 0 0 8px 3px; border-radius: 50%; background: var(--accent-soft); }
-.whom { margin-left: auto; align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); color: var(--ink-soft); }
-.controls { padding: 0 10px; }
-.controls button { flex: none; height: 44px; display: flex; align-items: center; }
-.controls button > span { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: var(--r-control); color: #d6d6d6; }
-.controls [aria-pressed='true'] > span { background: var(--well); color: #fff; }
-.controls .view { gap: 0; margin-right: 6px; box-shadow: inset 0 0 0 1px #5c5c5c; }
-.controls .back > span { color: var(--accent-soft); }
-.few { flex-wrap: wrap; padding: 0; }
-.few:empty { display: none; }
-b { font-weight: 700; font-variant-numeric: tabular-nums; }
-.controls b { color: var(--accent-soft); }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line > b { flex: none; width: 42px; }
+
+/* One circle for each control: its value is read without touching anything */
+.dials { gap: 4px; height: 88px; padding: 4px 14px 0; }
+.dials button { flex: none; width: 66px; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.dials b { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; box-shadow: inset 0 0 0 1px #5c5c5c; color: #b0b0b0; font-size: 0.9375rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.dials button > span { width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: center; font-size: 0.8125rem; font-stretch: 86%; color: #c4c4c4; white-space: nowrap; }
+.dials .set b { color: var(--accent-soft); }
+.dials [aria-pressed='true'] b { box-shadow: inset 0 0 0 2px #fff; }
+.dials [aria-pressed='true'] > span { color: #fff; font-weight: 600; }
+.dials .back b, .dials .back > span { color: var(--accent-soft); }
+.wheel { width: 24px; height: 24px; border-radius: 50%; background: conic-gradient(#f2554e, #ecd046, #5cc35c, #45c6c6, #4b82ee, #9562e8, #e65cb8, #f2554e); }
+.now { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; height: 30px; margin-top: 6px; font-size: 0.9375rem; color: var(--ink-soft); }
+.now b { min-width: 30px; color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+.now .whom { position: absolute; left: var(--edge); max-width: 28%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); }
+.long { display: flex; padding: 0 14px; }
+
+.line { display: flex; align-items: center; gap: 12px; height: 44px; }
+.line > b { flex: none; width: 42px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .line > span { flex: none; width: 92px; }
-.line > b:last-child { text-align: right; }
-header { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 var(--edge); }
-h2 { margin-right: auto; font-size: var(--t-body); font-weight: 700; }
-header button { height: 44px; color: var(--ink-soft); font-size: 0.9375rem; font-weight: 500; }
-header [aria-pressed='true'] { color: #fff; font-weight: 700; }
-header .done { color: var(--accent-soft); font-weight: 600; }
+.plain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 52px; padding: 4px var(--edge); }
+.plain button { display: flex; align-items: center; height: 40px; padding: 0 14px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
+.plain .back { background: none; color: var(--accent-soft); }
+header { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--edge); }
+h2 { font-size: var(--t-body); font-weight: 700; }
+.done { height: 44px; color: var(--accent-soft); font-weight: 600; }
 .families { display: flex; justify-content: space-between; padding: 0 12px; }
-.families button { position: relative; display: grid; place-items: center; flex: 1; height: 44px; }
-.families span { width: 24px; height: 24px; border-radius: 50%; }
+.families button { position: relative; display: grid; place-items: center; flex: 1; height: 60px; }
+.families span { width: 30px; height: 30px; border-radius: 50%; }
 .families [aria-checked='true'] span { outline: 2px solid #fff; outline-offset: 3px; }
-.families .dot { position: absolute; right: 20%; top: 4px; margin: 0; background: #fff; }
-.hint { display: flex; align-items: center; height: 44px; padding: 0 var(--edge); font-size: var(--t-small); line-height: 1.3; color: var(--ink-soft); }
-@media (min-width: 1000px) { .groups, .line, header, .hint, .families, .controls { padding: 0; } .groups { gap: 18px; } }
+.families .dot { position: absolute; right: 12%; top: 8px; margin: 0; background: #fff; }
+.sides { display: flex; justify-content: space-around; padding: 0 12px; }
+.sides button { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px; color: #b0b0b0; font-weight: 500; }
+.sides [aria-pressed='true'] { color: #fff; font-weight: 700; }
+.sides b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.sides .set { color: var(--accent-soft); }
+.hint { padding: 4px var(--edge) 0; font-size: var(--t-small); line-height: 1.35; color: var(--ink-soft); }
+@media (min-width: 1000px) {
+  .adjust { min-height: 0; }
+  .groups, .plain, header, .hint, .families, .sides, .long { padding: 0; }
+  .whom { font-size: var(--t-small); color: var(--ink-soft); }
+}
 </style>

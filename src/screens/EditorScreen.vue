@@ -31,8 +31,17 @@ const iLife = ref(0)
 
 const oTool = computed(() => TOOLS.find(({ id: sId }) => sId === oDesk.tool)!)
 function choose(sTool: ToolId): void {
+  const bSame = oDesk.open && oDesk.tool === sTool
   // Going to something else says yes to the crop: it can be undone, and losing it could not
   if (oDesk.crop) endCrop(true)
+  // Touching the one that is open closes it, and only the photo is left
+  if (bSame) {
+    oDesk.open = oDesk.apart = false
+    return
+  }
+  const bBack = !oDesk.open && oDesk.tool === sTool && sTool !== 'crop'
+  oDesk.open = true
+  if (bBack) return
   oDesk.tool = sTool
   oDesk.layerView = 'list'
   oDesk.adjustView = 'dials'
@@ -43,7 +52,8 @@ function endCrop(bApply: boolean): void {
   const oDoc = oSession.doc.value
   const oCrop = oDesk.crop && fitCrop(oDoc, oDesk.crop)
   oDesk.crop = null
-  oDesk.tool = 'adjust'
+  // What comes next is looking at how it has turned out
+  oDesk.open = false
   if (bApply && oCrop && !isSameCrop(oDoc, oCrop)) oSession.edit(cropDoc(oDoc, oCrop), 'Recortar')
   void nextTick(() => oStage.value?.fit(false))
 }
@@ -62,7 +72,8 @@ async function addPhotos(aFiles: File[]): Promise<void> {
       const oLayer = photoLayer(freeName(oDoc, 'Foto'), oPicture.id, fRatio, placeInside(fRatio, aspectOf(oDoc)))
       oSession.edit(addLayer(oDoc, oLayer), 'Añadir una foto')
       oSession.selected.value = oLayer.id
-      choose('layers')
+      if (oDesk.wide) oDesk.open = true
+      else if (!oDesk.open || oDesk.tool !== 'layers') choose('layers')
     } catch (oError) {
       sayError(oError)
     }
@@ -152,7 +163,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="editor" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
+  <main class="editor" :class="{ bare: !oDesk.open }" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
     <header>
       <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
       <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
@@ -167,12 +178,12 @@ onBeforeUnmount(() => {
     <Stage :key="iLife" ref="stage" :original="bOriginal" @lost="iLife++">
       <CropStage v-if="oDesk.crop && oPreview" />
       <LayerStack v-else-if="oDesk.apart && oPreview" />
-      <CurveBox v-else-if="oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
+      <CurveBox v-else-if="oDesk.open && oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
       <p v-if="bOriginal" class="flag">Original</p>
       <p v-if="bDropping" class="drop">Suelta aquí para añadirla como capa</p>
     </Stage>
 
-    <div class="panel">
+    <div v-show="oDesk.open" class="panel">
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
       <AdjustPanel v-else-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
@@ -184,8 +195,8 @@ onBeforeUnmount(() => {
     </div>
 
     <nav aria-label="Herramientas">
-      <button v-for="oOne in TOOLS.filter(({ id }) => !oDesk.wide || id !== 'layers')" :key="oOne.id" type="button" :class="{ shut: oOne.later }" :aria-label="oOne.later ? `${oOne.name}, todavía no disponible` : oOne.name" :aria-pressed="oOne.id === oDesk.tool" @click="choose(oOne.id)">
-        <Icon :name="oOne.icon" :size="23" :weight="oOne.id === oDesk.tool ? 2.3 : 1.7" />
+      <button v-for="oOne in TOOLS.filter(({ id }) => !oDesk.wide || id !== 'layers')" :key="oOne.id" type="button" :class="{ shut: oOne.later }" :aria-label="oOne.later ? `${oOne.name}, todavía no disponible` : oOne.name" :aria-pressed="oDesk.open && oOne.id === oDesk.tool" :aria-expanded="oDesk.open && oOne.id === oDesk.tool" @click="choose(oOne.id)">
+        <Icon :name="oOne.icon" :size="23" :weight="oDesk.open && oOne.id === oDesk.tool ? 2.3 : 1.7" />
         <span>{{ oOne.name }}</span>
       </button>
     </nav>
@@ -215,6 +226,7 @@ nav [aria-pressed='true'] span { font-weight: 700; }
 
 @media (min-width: 1000px) {
   .editor { display: grid; grid-template: auto auto minmax(0, 1fr) / 88px minmax(0, 1fr) 360px; }
+  .bare { grid-template-columns: 88px minmax(0, 1fr) 0; }
   header { grid-column: 1 / -1; height: 56px; gap: 4px; padding: 0 16px 0 10px; border-bottom: 1px solid var(--line); }
   .title { display: block; margin: 0 auto 0 4px; color: var(--ink-soft); font-size: var(--t-small); }
   .title b { margin-right: 8px; color: var(--ink); font-size: var(--t-body); font-weight: 700; }

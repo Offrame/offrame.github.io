@@ -60,7 +60,7 @@ function drop(oEvent: DragEvent): void {
         <span class="pile" aria-hidden="true">
           <img :src="peak" alt="" /><img :src="front" alt="" /><span><img :src="moon" alt="" /></span><span class="word">Cumbre</span>
         </span>
-        <span class="say"><b>Foto</b><span>{{ opening ? 'Abriendo la foto…' : 'Ajustar, capas y máscaras' }}</span></span>
+        <span class="say"><b>Foto</b><span>{{ opening ? 'Abriendo la foto…' : 'Ajustar, filtros, recorte y capas' }}</span></span>
       </label>
 
       <button type="button" class="collage" :aria-pressed="sHint === 'collage'" aria-label="Collage, todavía no disponible" @click="sHint = 'collage'">

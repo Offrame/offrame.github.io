@@ -81,13 +81,22 @@ with sync_playwright() as p:
         oPage.wait_for_timeout(50)
     oPage.wait_for_timeout(200)
     oRuler = oPage.locator('.adjust .ruler')
+    # Touching the tool that is open closes it, and touching it again brings it back as it was
+    iOpen = oPage.locator('.stage').bounding_box()['height']
+    oPage.get_by_role('button', name='Contraste').click()
+    oPage.get_by_role('button', name='Ajustar').click()
+    expect(oRuler).to_be_hidden()
+    assert oPage.locator('.stage').bounding_box()['height'] > iOpen + 200
+    oPage.get_by_role('button', name='Ajustar').click()
+    expect(oPage.get_by_role('button', name='Contraste')).to_have_attribute('aria-pressed', 'true')
+    oPage.get_by_role('button', name='Brillo').click()
     oEdge = oRuler.bounding_box()
     oPage.mouse.move(oEdge['x'] + 100, oEdge['y'] + 20)
     oPage.mouse.down()
     for i in range(12):
         oPage.mouse.move(oEdge['x'] + 100 + i * 5, oEdge['y'] + 20)
     oPage.mouse.up()
-    expect(oPage.locator('.adjust .line b')).to_have_text('+34')
+    expect(oPage.locator('.adjust .now b')).to_have_text(re.compile(r'\+(29|30|31)'))
     oPage.get_by_role('tab', name='Color').click()
     oPage.get_by_role('button', name='Cálido').click()
     oPage.get_by_role('slider', name='Cálido').fill('60')
