@@ -6,11 +6,14 @@ import { intoLayer, seenThrough, tilesFor, WHOLE } from './recipe'
 import { smallSize, type Around, type Look, type Renderer } from './renderer'
 import { looksAround, reachOf } from './tone'
 
+/** A picture that is whole in memory: a photo that was opened, or a sheet that was painted. */
+export type Whole = ImageBitmap | HTMLCanvasElement
 export interface SourceLayer {
-  /** Opened when its turn comes and closed straight after. Without it, the layer changes what is under it. */
-  open?: () => Promise<ImageBitmap>
-  /** Paints the mask at the size that is asked for. */
-  mask?: { paint: (iLongest: number) => OffscreenCanvas; inverse: boolean }
+  /** Opened when its turn comes and closed straight after. What is painted, and not opened, is done as wide as it will
+      be seen. Without it, the layer changes what is under it. */
+  open?: (iWide: number) => Promise<Whole>
+  /** Paints the mask at the size that is asked for. One that is of the page does not go with the layer. */
+  mask?: { paint: (iLongest: number) => OffscreenCanvas; inverse: boolean; page?: boolean }
   look: Look
 }
 export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp'
@@ -23,10 +26,11 @@ export interface PhotoOutput {
 const TILE = 2048
 const MASK_SIDE = 4096
 const breathe = (): Promise<void> => new Promise((fnResolve) => setTimeout(fnResolve))
-export const release = (...aCanvases: OffscreenCanvas[]): void => aCanvases.forEach((oCanvas) => (oCanvas.width = oCanvas.height = 1))
+export const release = (...aCanvases: (OffscreenCanvas | HTMLCanvasElement)[]): void => aCanvases.forEach((oCanvas) => (oCanvas.width = oCanvas.height = 1))
+const shut = (oPicture?: Whole): void => (oPicture && 'close' in oPicture ? oPicture.close() : oPicture && release(oPicture))
 
 /** What surrounds each point of a whole picture, whatever its size. */
-export function aroundOf(oRenderer: Renderer, oPicture: ImageBitmap | OffscreenCanvas): Around {
+export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas): Around {
   const { w: iWide, h: iHigh } = smallSize(oPicture.width, oPicture.height)
   const oSmall = new OffscreenCanvas(iWide, iHigh)
   penOf(oSmall, oRenderer.wide).drawImage(oPicture, 0, 0, iWide, iHigh)
@@ -58,10 +62,10 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
     const { tone: oTone, box: oBox } = oLayer.look
     const oPath = intoLayer(oLayer.look, fAspect)
     const oWide = { w: oBox.w * oSize.w, h: oBox.h * oSize.h }
-    const oPicture = await oLayer.open?.()
+    const oPicture = await oLayer.open?.(Math.ceil(oWide.w))
     const oAround = looksAround(oTone) ? aroundOf(oRenderer, oPicture ?? oPage) : undefined
-    const oMaskSheet = oLayer.mask?.paint(Math.min(MASK_SIDE, Math.ceil(Math.max(oWide.w, oWide.h))))
-    const oMask = oMaskSheet && { texture: oRenderer.upload(oMaskSheet), inverse: oLayer.mask!.inverse }
+    const oMaskSheet = oLayer.mask?.paint(Math.min(MASK_SIDE, oLayer.mask.page ? iLongest : Math.ceil(Math.max(oWide.w, oWide.h))))
+    const oMask = oMaskSheet && { texture: oRenderer.upload(oMaskSheet), inverse: oLayer.mask!.inverse, page: oLayer.mask!.page }
     if (oMaskSheet) release(oMaskSheet)
     // A picture that is shown smaller than it is gets shrunk with care first; the rest is left to the chip
     const fShrink = oPicture ? Math.min(1, oWide.w / oPicture.width) : 1
@@ -95,7 +99,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
       release(oPage)
       oPage = oNext
     }
-    oPicture?.close()
+    shut(oPicture)
     oRenderer.forget(oMask?.texture)
     oRenderer.forgetAround(oAround)
   }
@@ -108,7 +112,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
 }
 /** Puts in `oPiece` what is seen of a picture, in whole pixels and with enough around it for two pieces side by side
     to meet without a seam. Says which part of the picture it is. */
-function cut(oPicture: ImageBitmap, oSeen: { x: number; y: number; w: number; h: number }, fShrink: number, fReach: number, oPiece: OffscreenCanvas, bWide: boolean): { x: number; y: number; w: number; h: number } {
+function cut(oPicture: Whole, oSeen: { x: number; y: number; w: number; h: number }, fShrink: number, fReach: number, oPiece: OffscreenCanvas, bWide: boolean): { x: number; y: number; w: number; h: number } {
   const iPad = Math.ceil(2 / fShrink + fReach * Math.max(oPicture.width, oPicture.height))
   const iLeft = Math.max(0, Math.floor(oSeen.x * oPicture.width) - iPad)
   const iTop = Math.max(0, Math.floor(oSeen.y * oPicture.height) - iPad)

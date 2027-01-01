@@ -6,11 +6,14 @@ import { composePhoto, release, type PhotoType, type SourceLayer } from '../engi
 import { maskSheet } from '../engine/mask'
 import { Renderer } from '../engine/renderer'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
-import { aspectOf, isWide, lookOf, sheetRatio, type Doc } from '../project/model'
+import { aspectOf, isWide, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type TextLayer } from '../project/model'
 import { fileName, notesOf, openPhoto } from '../project/photos'
+import { openFonts } from '../text/fonts'
+import { paintText } from '../text/paint'
 import Dialog from '../ui/Dialog.vue'
 import { say, sayError } from '../ui/notice'
 import { useSession } from './desk'
+import { fillingFrom } from './preview'
 
 const emit = defineEmits<{ close: [] }>()
 const oSession = useSession()
@@ -53,9 +56,18 @@ const sourcesOf = (oDoc: Doc): SourceLayer[] =>
     .filter((oLayer) => !oLayer.hidden && oLayer.opacity)
     .map((oLayer) => ({
       look: lookOf(oLayer, aspectOf(oDoc)),
-      open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : undefined,
-      mask: oLayer.mask && { paint: (iLongest) => maskSheet(oLayer.mask!, sheetRatio(oLayer, oDoc), iLongest), inverse: oLayer.mask.inverse },
+      open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : oLayer.kind === 'text' ? (iWide) => textAt(oLayer, iWide, isWide(oDoc)) : undefined,
+      mask: oLayer.mask && { paint: (iLongest) => maskSheet(oLayer.mask!, sheetRatio(oLayer, oDoc), iLongest), inverse: oLayer.mask.inverse, page: masksPage(oLayer) },
     }))
+/** A text is not enlarged from what is seen: it is painted again at the size of the photo. */
+async function textAt(oLayer: TextLayer, iWide: number, bWide: boolean): Promise<HTMLCanvasElement> {
+  await openFonts(oLayer.text)
+  const [sFilling] = picturesIn(oLayer)
+  const oFilling = sFilling ? await fillingFrom(sFilling, Math.min(4096, iWide), bWide) : undefined
+  const oSheet = paintText(oLayer.text, iWide, bWide, oFilling)
+  if (oFilling) release(oFilling)
+  return oSheet
+}
 
 let oPage: OffscreenCanvas | null = null
 let bPaper = false

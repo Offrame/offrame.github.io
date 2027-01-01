@@ -1,6 +1,6 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; background: var(--ground); }
-html:has(.dark) { background: #1e1e1e; }
+html:has(.dark), html:has(.dark) body { background: #1e1e1e; }
 body {
   margin: 0;
   min-height: 100dvh;

@@ -4,6 +4,7 @@ import { CHANGES } from '../changes'
 import { network } from '../lib/network'
 import { acceptVersion, lookForVersion, version } from '../lib/version'
 import { listProjects } from '../project/session'
+import { dropFonts } from '../project/own-fonts'
 import { dropEverything, spaceUsed } from '../project/vault'
 import Dialog from '../ui/Dialog.vue'
 import Icon from '../ui/Icon.vue'
@@ -25,6 +26,7 @@ const sSpace = computed(() => (iSpace.value < 1e9 ? `${Math.max(1, Math.round(iS
 async function wipe(): Promise<void> {
   try {
     await dropEverything()
+    dropFonts()
     localStorage.clear()
     await count()
     say('Todo borrado')
@@ -40,6 +42,16 @@ async function look(): Promise<void> {
   bLooking.value = false
 }
 
+/** The licences of the fonts ask to go wherever they go. */
+const sLicences = ref('')
+async function showLicences(): Promise<void> {
+  try {
+    sLicences.value = await (await fetch(`${import.meta.env.BASE_URL}fuentes.txt`)).text()
+  } catch (oError) {
+    sayError(oError)
+  }
+}
+
 const TERMS = [
   ['Para qué es', 'Esta app es un editor personal de fotos y vídeos. Nació para uso propio y se ofrece gratis, tal como está.'],
   ['Qué hace con tus archivos', 'Los edita dentro de tu dispositivo y nada más. No hay cuenta, no hay servidor y no se recogen datos de uso. Nadie más puede ver lo que editas, tampoco quien hizo la app.'],
@@ -49,7 +61,7 @@ const TERMS = [
   ['La única conexión', 'La app se descarga y se actualiza desde GitHub Pages, que registra la dirección IP de quien visita la página. GitHub no recibe tus fotos.'],
 ]
 const GESTURES = [
-  ['Un toque', 'elegir una capa'], ['Dos toques', 'ampliar, y volver a verla entera'], ['Dos dedos', 'ampliar la foto, o girar y cambiar de tamaño la capa'],
+  ['Un toque', 'elegir una capa'], ['Dos toques', 'ampliar, y volver a verla entera'], ['Dos toques en un texto', 'escribirlo'], ['Toque en la herramienta abierta', 'cerrarla'], ['Dos dedos', 'ampliar la foto, o girar y cambiar de tamaño la capa'],
   ['Toque con dos dedos', 'deshacer'], ['Toque con tres dedos', 'rehacer'], ['Dos toques en una regla', 'dejarla a cero'],
 ]
 </script>
@@ -91,13 +103,20 @@ const GESTURES = [
     </section>
 
     <section>
+      <h2>Fuentes</h2>
+      <p>Las que lleva la app son libres: puedes usarlas en lo que quieras. De las que añadas tú, mira su licencia.</p>
+      <button type="button" class="act" @click="showLicences">Ver las licencias</button>
+    </section>
+
+    <section>
       <h2>¿Cuánto aguanta este dispositivo?</h2>
       <p>Mide la velocidad con una foto y un vídeo tuyos.</p>
       <button type="button" class="act" @click="emit('lab')">Abrir la prueba</button>
     </section>
 
+    <Dialog v-if="sLicences" title="Licencias de las fuentes" @close="sLicences = ''"><pre>{{ sLicences }}</pre></Dialog>
     <Dialog v-if="bSure" title="Borrar todo" @close="bSure = false">
-      <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, la clave que los cifra y los resultados de la prueba. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
+      <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, tus filtros, estilos y fuentes, la clave que lo cifra todo y los resultados de la prueba. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
       <button type="button" class="act bad" @click="wipe">Borrar todo para siempre</button>
       <button type="button" class="act" @click="bSure = false">Cancelar</button>
     </Dialog>
@@ -122,6 +141,7 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; }
 dt { font-weight: 600; }
 dd { margin: 0; }
 .act { justify-self: start; min-height: 48px; padding: 0 18px; border-radius: var(--r-control); background: var(--paper); font-weight: 650; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.8125rem; line-height: 1.45; color: var(--ink-soft); }
 dialog .act { justify-self: stretch; background: var(--ground); }
 .act.bad { color: var(--bad); }
 .act:disabled { opacity: 0.6; }

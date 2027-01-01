@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import AdjustPanel from '../editor/AdjustPanel.vue'
 import CropPanel from '../editor/CropPanel.vue'
 import CropStage from '../editor/CropStage.vue'
@@ -10,8 +10,10 @@ import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
 import LayerStack from '../editor/LayerStack.vue'
 import Stage from '../editor/Stage.vue'
+import TextPanel from '../editor/TextPanel.vue'
+import Writer from '../editor/Writer.vue'
 import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
-import { addLayer, aspectOf, changeLayer, copyOf, freeName, newId, photoLayer, placeInside, removeLayer } from '../project/model'
+import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, newId, photoLayer, placeInside, removeLayer } from '../project/model'
 import { takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
 import Icon from '../ui/Icon.vue'
@@ -43,11 +45,36 @@ function choose(sTool: ToolId): void {
   oDesk.open = true
   if (bBack) return
   oDesk.tool = sTool
+  oDesk.picking = null
+  // Light and filters are for photos: with a text in hand, they go back to the photo that was
+  if (sTool !== 'text' && sTool !== 'layers' && oSession.layer.value?.kind === 'text') oSession.selected.value = sGround
   oDesk.layerView = 'list'
   oDesk.adjustView = 'dials'
   oDesk.apart = false
   if (sTool === 'crop') oDesk.crop = startCrop(oSession.doc.value)
 }
+/** The last layer in hand that was not a text. */
+let sGround = oSession.doc.value.layers[0]?.id ?? ''
+watch(
+  oSession.layer,
+  (oLayer) => {
+    if (oLayer && oLayer.kind !== 'text') sGround = oLayer.id
+    // On a wide screen the list is always there, and choosing a text in it is asking for its controls
+    else if (oLayer && oDesk.wide && oDesk.tool !== 'text' && !oDesk.crop) oDesk.tool = 'text'
+    oDesk.picking = null
+    if (!oSession.doc.value.layers.some(({ id: sId }) => sId === sGround)) sGround = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
+  },
+  { immediate: true },
+)
+
+/** The keyboard of a phone covers the page instead of making it smaller: what is left is measured, and everything fits in it. */
+const oRoom = ref<Record<string, string> | undefined>()
+function fitKeyboard(): void {
+  const oSeen = visualViewport
+  oRoom.value = oSeen && oDesk.writing && !oDesk.wide && innerHeight - oSeen.height > 80 ? { top: `${oSeen.offsetTop}px`, height: `${oSeen.height}px`, bottom: 'auto', paddingBottom: '0' } : undefined
+}
+watch(() => oDesk.writing, fitKeyboard)
+
 function endCrop(bApply: boolean): void {
   const oDoc = oSession.doc.value
   const oCrop = oDesk.crop && fitCrop(oDoc, oDesk.crop)
@@ -94,7 +121,7 @@ async function leave(): Promise<void> {
 }
 
 function key(oEvent: KeyboardEvent): void {
-  if ((oEvent.target as HTMLElement).matches('input[type=text]') || bExport.value) return
+  if ((oEvent.target as HTMLElement).matches('input[type=text], textarea') || bExport.value) return
   const sKey = oEvent.key.toLowerCase()
   const bCommand = oEvent.ctrlKey || oEvent.metaKey
   const oLayer = oSession.layer.value
@@ -108,6 +135,7 @@ function key(oEvent: KeyboardEvent): void {
     else if (sKey === 'escape') run(() => endCrop(false))
     return
   }
+  if (oDesk.picking && sKey === 'escape') return run(() => (oDesk.picking = null))
   if (bCommand && sKey === 'z') return run(oEvent.shiftKey ? redo : undo)
   if (bCommand && sKey === 'y') return run(redo)
   if (bCommand && sKey === 'e') return run(openExport)
@@ -122,10 +150,11 @@ function key(oEvent: KeyboardEvent): void {
     })
   if (bCommand) return
   if (sKey === 'c') return run(() => (bOriginal.value = true))
-  if (!oLayer || oLayer.locked || !canMove(oDesk)) return
+  if (!oLayer || oLayer.locked || !canMove(oDesk, oLayer)) return
+  if (sKey === 'enter' && oLayer.kind === 'text' && !(oEvent.target as HTMLElement).matches('button, input')) return run(() => oDesk.write?.())
   if ((sKey === 'delete' || sKey === 'backspace') && oDoc.layers.length > 1) return run(() => oSession.edit(removeLayer(oDoc, oLayer.id), 'Borrar la capa'))
   const aArrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
-  if (sKey in aArrows && oLayer.kind === 'photo' && !(oEvent.target as HTMLElement).matches('input, [role=tab]'))
+  if (sKey in aArrows && isPlaced(oLayer) && !(oEvent.target as HTMLElement).matches('input, [role=tab]'))
     run(() => {
       const iStep = oEvent.shiftKey ? 20 : 2
       oSession.edit(changeLayer(oDoc, oLayer.id, { place: { ...oLayer.place, x: oLayer.place.x + (aArrows[sKey][0] * iStep) / oDoc.w, y: oLayer.place.y + (aArrows[sKey][1] * iStep) / oDoc.h } }), 'Mover la capa', `place ${oLayer.id}`)
@@ -150,6 +179,8 @@ onMounted(() => {
   addEventListener('keyup', keyUp)
   document.addEventListener('visibilitychange', hide)
   addEventListener('pagehide', hide)
+  visualViewport?.addEventListener('resize', fitKeyboard)
+  visualViewport?.addEventListener('scroll', fitKeyboard)
   oSession.snap = () => (oPreview.value && !oPreview.value.loading ? oPreview.value.snap(420).toDataURL('image/jpeg', 0.75) : '')
 })
 onBeforeUnmount(() => {
@@ -159,11 +190,13 @@ onBeforeUnmount(() => {
   removeEventListener('keyup', keyUp)
   document.removeEventListener('visibilitychange', hide)
   removeEventListener('pagehide', hide)
+  visualViewport?.removeEventListener('resize', fitKeyboard)
+  visualViewport?.removeEventListener('scroll', fitKeyboard)
 })
 </script>
 
 <template>
-  <main class="editor" :class="{ bare: !oDesk.open }" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
+  <main class="editor" :class="{ bare: !oDesk.open, writing: oDesk.writing }" :style="oRoom" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
     <header>
       <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
       <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
@@ -183,9 +216,12 @@ onBeforeUnmount(() => {
       <p v-if="bDropping" class="drop">Suelta aquí para añadirla como capa</p>
     </Stage>
 
-    <div v-show="oDesk.open" class="panel">
+    <Writer />
+
+    <div v-show="oDesk.open && (!oDesk.writing || oDesk.wide)" class="panel">
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
+      <TextPanel v-else-if="oDesk.tool === 'text'" />
       <AdjustPanel v-else-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
       <section v-else-if="oTool.later" class="later" :aria-label="oTool.name">
         <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>
@@ -194,7 +230,7 @@ onBeforeUnmount(() => {
       <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop" @photos="addPhotos" />
     </div>
 
-    <nav aria-label="Herramientas">
+    <nav v-show="!oDesk.writing || oDesk.wide" aria-label="Herramientas">
       <button v-for="oOne in TOOLS.filter(({ id }) => !oDesk.wide || id !== 'layers')" :key="oOne.id" type="button" :class="{ shut: oOne.later }" :aria-label="oOne.later ? `${oOne.name}, todavía no disponible` : oOne.name" :aria-pressed="oDesk.open && oOne.id === oDesk.tool" :aria-expanded="oDesk.open && oOne.id === oDesk.tool" @click="choose(oOne.id)">
         <Icon :name="oOne.icon" :size="23" :weight="oDesk.open && oOne.id === oDesk.tool ? 2.3 : 1.7" />
         <span>{{ oOne.name }}</span>
@@ -238,6 +274,7 @@ nav [aria-pressed='true'] span { font-weight: 700; }
   nav [aria-pressed='true'] { background: var(--well); }
   .stage { grid-area: 3 / 2; }
   .panel { grid-area: 3 / 3; display: flex; flex-direction: column; gap: 16px; padding: 8px 20px 20px; border-left: 1px solid var(--line); overflow-y: auto; }
+  .panel > * { flex: none; }
   .panel > * + * { border-top: 1px solid var(--line); padding-top: 8px; }
   .later { height: auto; min-height: 176px; padding: 0; justify-content: flex-start; padding-top: 12px; }
 }

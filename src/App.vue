@@ -5,6 +5,7 @@ import { WHOLE } from './engine/recipe'
 import { Renderer } from './engine/renderer'
 import { SILENT } from './engine/tone'
 import { newId } from './project/model'
+import { loadFonts } from './project/own-fonts'
 import { projectName, takePhoto } from './project/photos'
 import { Session } from './project/session'
 import EditorScreen from './screens/EditorScreen.vue'
@@ -40,7 +41,7 @@ async function open(work: () => Promise<Session>): Promise<void> {
   if (bOpening.value) return
   bOpening.value = true
   try {
-    await askColours()
+    await Promise.all([askColours(), loadFonts().catch(sayError)])
     oSession.value = await work()
     go('editor')
   } catch (oError) {

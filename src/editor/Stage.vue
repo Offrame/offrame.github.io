@@ -3,7 +3,8 @@
    two fingers enlarge and turn; a tap with two undoes and with three does it again. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { follow, intoLayer } from '../engine/recipe'
-import { aspectOf, changeLayer, cornersOf, EMPTY_MASK, isWide, lookOf, type Layer, type Mask, type PhotoLayer, type Place, type Stroke } from '../project/model'
+import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, EMPTY_MASK, freeName, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type Stroke, type TextLayer } from '../project/model'
+import { rewrapped } from '../text/layer'
 import Icon from '../ui/Icon.vue'
 import { say, sayError } from '../ui/notice'
 import { canMove, isCropping, isMasking, useDesk, usePreview, useSession } from './desk'
@@ -28,23 +29,31 @@ const oRamp = ref<{ a: Spot; b: Spot } | null>(null)
 
 const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
 const layer = computed(() => oSession.layer.value)
-const bMask = computed(() => isMasking(oDesk) && !!layer.value)
+const bMask = computed(() => !!layer.value && isMasking(oDesk, layer.value))
 const fAspect = computed(() => aspectOf(oSession.doc.value))
 /** The chosen layer, if it is one that has a place of its own. The floor of the project has no frame: it is everywhere. */
-const oFramed = computed<PhotoLayer | null>(() => {
+const oFramed = computed<Placed | null>(() => {
   const oLayer = layer.value
-  return canMove(oDesk) && oLayer?.kind === 'photo' && !oLayer.hidden && !(oLayer.locked && oSession.doc.value.layers[0] === oLayer) ? oLayer : null
+  return canMove(oDesk, oLayer) && isPlaced(oLayer) && !oLayer.hidden && !(oLayer.locked && oSession.doc.value.layers[0] === oLayer) ? oLayer : null
 })
-const corners = (oLayer: PhotoLayer): Spot[] => cornersOf(oLayer, fAspect.value).map((oSpot) => toStage(oCamera.value, oSession.doc.value, oSpot))
+const corners = (oLayer: Placed): Spot[] => cornersOf(oLayer, fAspect.value).map((oSpot) => toStage(oCamera.value, oSession.doc.value, oSpot))
 const aCorners = computed(() => (oFramed.value ? corners(oFramed.value) : []))
+/** A text has the most common things next to it. */
+const bActs = computed(() => oDesk.tool === 'text' && oFramed.value?.kind === 'text')
 const oLockSpot = computed(() => {
   if (!aCorners.value.length) return null
   const fTop = Math.min(...aCorners.value.map((oCorner) => oCorner.y))
   const fRight = Math.max(...aCorners.value.map((oCorner) => oCorner.x))
-  return { left: `${Math.max(8, Math.min(oStage.value.w - 128, fRight - 120))}px`, top: `${Math.max(8, Math.min(oStage.value.h - 48, fTop - 56))}px` }
+  return { left: `${Math.max(8, Math.min(oStage.value.w - (bActs.value ? 192 : 128), fRight - (bActs.value ? 184 : 120)))}px`, top: `${Math.max(8, Math.min(oStage.value.h - 48, fTop - 56))}px` }
 })
 /** Width of the chosen layer on the screen, which is what the brush is measured against. */
 const fLayerWide = computed(() => (layer.value?.kind === 'photo' ? layer.value.place.w : 1) * oSession.doc.value.w * oCamera.value.zoom)
+/** The middle of each side of a text, from which the width of its lines is changed. */
+const aSides = computed(() => {
+  const [oA, oB, oC, oD] = aCorners.value
+  if (!oA || oFramed.value?.kind !== 'text' || oFramed.value.locked || oFramed.value.text.style.bend) return []
+  return [{ side: -1, x: (oA.x + oD.x) / 2, y: (oA.y + oD.y) / 2 }, { side: 1, x: (oB.x + oC.x) / 2, y: (oB.y + oC.y) / 2 }]
+})
 
 // ---- Camera ------------------------------------------------------------------------------------
 
@@ -94,10 +103,12 @@ function wheel(oEvent: WheelEvent): void {
 type Act =
   | { kind: 'rest' }
   | { kind: 'pan'; from: Camera; at: Spot }
-  | { kind: 'move'; layer: PhotoLayer; at: Spot }
-  | { kind: 'corner'; layer: PhotoLayer; at: Spot; middle: Spot }
+  | { kind: 'move'; layer: Placed; at: Spot }
+  | { kind: 'corner'; layer: Placed; at: Spot; middle: Spot }
+  | { kind: 'side'; layer: TextLayer; at: Spot; side: 1 | -1 }
+  | { kind: 'pick' }
   | { kind: 'pinchView'; from: Camera; at: [Spot, Spot] }
-  | { kind: 'pinchLayer'; layer: PhotoLayer; at: [Spot, Spot] }
+  | { kind: 'pinchLayer'; layer: Placed; at: [Spot, Spot] }
   | { kind: 'stroke'; layer: Layer; mask: Mask; stroke: Stroke }
   | { kind: 'ramp'; layer: Layer; mask: Mask; from: Spot }
 const mFingers = new Map<number, Spot>()
@@ -111,15 +122,20 @@ const spotOf = (oEvent: MouseEvent): Spot => {
   return { x: oEvent.clientX - oEdge.left, y: oEvent.clientY - oEdge.top }
 }
 /** Where a point of the stage falls on a layer, in fractions of it. */
-const onLayer = (oLayer: Layer, oSpot: Spot): Spot => follow(intoLayer(lookOf(oLayer, fAspect.value), fAspect.value), ...(Object.values(toDoc(oCamera.value, oSession.doc.value, oSpot)) as [number, number]))
-function isOn(oLayer: PhotoLayer, oSpot: Spot, fReach = 0): boolean {
+const onLayer = (oLayer: Layer, oSpot: Spot): Spot => {
+  const { x, y } = toDoc(oCamera.value, oSession.doc.value, oSpot)
+  return follow(intoLayer(standOf(oLayer, fAspect.value), fAspect.value), x, y)
+}
+/** And where on what its mask is painted. */
+const onMask = (oLayer: Layer, oSpot: Spot): Spot => (masksPage(oLayer) ? toDoc(oCamera.value, oSession.doc.value, oSpot) : onLayer(oLayer, oSpot))
+function isOn(oLayer: Placed, oSpot: Spot, fReach = 0): boolean {
   const { x, y } = onLayer(oLayer, oSpot)
   const fWide = oLayer.place.w * oSession.doc.value.w * oCamera.value.zoom
   const fX = fReach / fWide
   const fY = (fReach * oLayer.ratio) / fWide
   return x >= -fX && x <= 1 + fX && y >= -fY && y <= 1 + fY
 }
-const movable = (): PhotoLayer | null => (oFramed.value && !oFramed.value.locked ? oFramed.value : null)
+const movable = (): Placed | null => (oFramed.value && !oFramed.value.locked ? oFramed.value : null)
 
 function down(oEvent: PointerEvent): void {
   if (oEvent.button > 1 || original) return
@@ -141,30 +157,64 @@ function down(oEvent: PointerEvent): void {
 }
 function actOfOne(oEvent: PointerEvent, oSpot: Spot): Act {
   const oPan: Act = { kind: 'pan', from: oCamera.value, at: oSpot }
+  if (oDesk.picking) {
+    oStill = oPreview.value?.still() ?? null
+    sample(oSpot)
+    return { kind: 'pick' }
+  }
   if (bSpace || oEvent.button === 1) return oPan
   if (bMask.value && layer.value) {
     const oMask = layer.value.mask ?? EMPTY_MASK
     if (oDesk.brush.kind === 'ramp') return { kind: 'ramp', layer: layer.value, mask: oMask, from: oSpot }
-    const { x, y } = onLayer(layer.value, oSpot)
+    const { x, y } = onMask(layer.value, oSpot)
     return { kind: 'stroke', layer: layer.value, mask: oMask, stroke: { points: [x, y], size: oDesk.brush.size / fLayerWide.value, soft: oDesk.brush.soft / 100, shows: oDesk.brush.kind === 'show' } }
   }
   const oLayer = movable()
   if (!oLayer) return oPan
+  const { side: sSide } = (oEvent.target as HTMLElement).dataset
+  if (sSide && oLayer.kind === 'text') return { kind: 'side', layer: oLayer, at: oSpot, side: Number(sSide) as 1 | -1 }
   if ((oEvent.target as HTMLElement).dataset.corner) return { kind: 'corner', layer: oLayer, at: oSpot, middle: toStage(oCamera.value, oSession.doc.value, oLayer.place) }
   return isOn(oLayer, oSpot, 12) ? { kind: 'move', layer: oLayer, at: oSpot } : oPan
 }
 
-const movePlace = (oLayer: PhotoLayer, oPlace: Place, sLabel: string): void => oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { place: oPlace }), sLabel, `place ${oLayer.id}`)
+// ---- Taking a colour ---------------------------------------------------------------------------
+
+let oStill: HTMLCanvasElement | null = null
+const oLoupe = reactive({ seen: false, x: 0, y: 0, colour: '' })
+const oGlass = useTemplateRef('glass')
+function sample({ x, y }: Spot): void {
+  if (!oStill) return
+  const fDots = oStill.width / oStage.value.w
+  const iX = Math.max(0, Math.min(oStill.width - 1, Math.round(x * fDots)))
+  const iY = Math.max(0, Math.min(oStill.height - 1, Math.round(y * fDots)))
+  const [r, g, b] = oStill.getContext('2d')!.getImageData(iX, iY, 1, 1).data
+  Object.assign(oLoupe, { seen: true, x, y, colour: `#${[r, g, b].map((iValue) => iValue.toString(16).padStart(2, '0')).join('')}` })
+  const oPen = oGlass.value?.getContext('2d')
+  if (!oPen) return
+  oPen.imageSmoothingEnabled = false
+  oPen.clearRect(0, 0, 11, 11)
+  oPen.drawImage(oStill, iX - 5, iY - 5, 11, 11, 0, 0, 11, 11)
+}
+function endPick(bTake: boolean): void {
+  if (bTake && oLoupe.colour) oDesk.picking?.(oLoupe.colour)
+  oDesk.picking = null
+  oLoupe.seen = false
+  oLoupe.colour = ''
+  oStill = null
+}
+
+const movePlace = (oLayer: Placed, oPlace: Place, sLabel: string): void => oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { place: oPlace }), sLabel, `place ${oLayer.id}`)
 function move(oEvent: PointerEvent): void {
   const oSpot = spotOf(oEvent)
   if (bMask.value) Object.assign(oTip, oSpot, { seen: oDesk.brush.kind !== 'ramp' })
   if (!mFingers.has(oEvent.pointerId)) return
   mFingers.set(oEvent.pointerId, oSpot)
-  if (!oTouch.moved && Math.hypot(oSpot.x - oTouch.at.x, oSpot.y - oTouch.at.y) < 5 && mFingers.size === 1) return
+  if (!oTouch.moved && Math.hypot(oSpot.x - oTouch.at.x, oSpot.y - oTouch.at.y) < 5 && mFingers.size === 1 && oAct.kind !== 'pick') return
   if (!oTouch.moved && mFingers.size > 1 && oEvent.timeStamp - oTouch.time < 120) return
   oTouch.moved = true
   const oDoc = oSession.doc.value
-  if (oAct.kind === 'pan') {
+  if (oAct.kind === 'pick') sample(oSpot)
+  else if (oAct.kind === 'pan') {
     if (bFitted.value && !oDesk.wide && !bSpace) return
     bFitted.value = false
     look(moveCamera(oAct.from, oDoc, oStage.value, oAct.at, oSpot))
@@ -182,6 +232,13 @@ function move(oEvent: PointerEvent): void {
     // Changing the size does not turn it unless that is clearly what the hand is doing
     const fTurned = Math.abs(fAsked) < 0.07 ? 0 : fAsked - Math.sign(fAsked) * 0.07
     movePlace(oAct.layer, { ...oAct.layer.place, w: Math.max(0.03, Math.min(12, (oAct.layer.place.w * oIs.far) / Math.max(1, oWas.far))), turn: fTurned ? snapTurn(oAct.layer.place.turn + fTurned) : oAct.layer.place.turn }, 'Cambiar el tamaño')
+  } else if (oAct.kind === 'side') {
+    // Along the line that is written, whichever way it goes
+    const { layer: oLayer, side: iSide } = oAct
+    const fTurn = oLayer.place.turn
+    const fPulled = ((oSpot.x - oAct.at.x) * Math.cos(fTurn) + (oSpot.y - oAct.at.y) * Math.sin(fTurn)) * iSide * (oLayer.place.flipX ? -1 : 1)
+    const oNow = rewrapped(oLayer, oLayer.place.w + fPulled / (oDoc.w * oCamera.value.zoom), iSide, oDoc)
+    oSession.edit(changeLayer(oDoc, oLayer.id, oNow), 'Ancho de línea', `side ${oLayer.id}`)
   } else if (oAct.kind === 'pinchLayer' && mFingers.size === 2) {
     movePlace(oAct.layer, pinchPlace(oAct.layer.place, oDoc, oCamera.value.zoom, oAct.at, [...mFingers.values()] as [Spot, Spot]), 'Colocar la capa')
   } else if (oAct.kind === 'pinchView' && mFingers.size === 2) {
@@ -193,15 +250,15 @@ function move(oEvent: PointerEvent): void {
     const { stroke: oStroke, layer: oLayer, mask: oMask } = oAct
     const iFrom = oStroke.points.length / 2
     for (const oPoint of oEvent.getCoalescedEvents?.().length ? oEvent.getCoalescedEvents() : [oEvent]) {
-      const { x, y } = onLayer(oLayer, spotOf(oPoint))
+      const { x, y } = onMask(oLayer, spotOf(oPoint))
       const fFar = Math.hypot(x - oStroke.points.at(-2)!, y - oStroke.points.at(-1)!)
       if (fFar > Math.max(oStroke.size * 0.04, 0.0005)) oStroke.points.push(Number(x.toFixed(5)), Number(y.toFixed(5)))
     }
     if (oStroke.points.length / 2 > iFrom) oPreview.value?.paintLive(oLayer, oMask, oStroke, iFrom)
   } else if (oAct.kind === 'ramp') {
     oRamp.value = { a: oAct.from, b: oSpot }
-    const oA = onLayer(oAct.layer, oAct.from)
-    const oB = onLayer(oAct.layer, oSpot)
+    const oA = onMask(oAct.layer, oAct.from)
+    const oB = onMask(oAct.layer, oSpot)
     oSession.edit(changeLayer(oDoc, oAct.layer.id, { mask: { ...oAct.mask, ramp: { ax: oA.x, ay: oA.y, bx: oB.x, by: oB.y } } }), 'Degradado de la máscara', `ramp ${oAct.layer.id} ${oTouch.time}`)
   }
 }
@@ -212,6 +269,11 @@ function leaveStroke(): void {
 function up(oEvent: PointerEvent): void {
   if (!mFingers.delete(oEvent.pointerId)) return
   const bCancelled = oEvent.type === 'pointercancel'
+  if (oAct.kind === 'pick') {
+    endPick(!bCancelled)
+    oAct = { kind: 'rest' }
+    return
+  }
   if (oAct.kind === 'stroke') {
     const { stroke: oStroke, layer: oLayer, mask: oMask } = oAct
     if (bCancelled) oPreview.value?.spoil(oLayer.id)
@@ -244,14 +306,38 @@ function tap(iFingers: number, oSpot: Spot, fTime: number): void {
   if (bMask.value) return
   const bTwice = fTime - oLastTap.time < 320 && Math.hypot(oSpot.x - oLastTap.at.x, oSpot.y - oLastTap.at.y) < 30
   oLastTap = { time: bTwice ? 0 : fTime, at: oSpot }
+  const aLayers = oSession.doc.value.layers
+  const bText = oDesk.tool === 'text' && !oDesk.wide
+  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !oLayer.hidden && (!oLayer.locked || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
+  // Two touches on a text, or one on the one that is already in hand, are for writing it
+  if (oHit?.kind === 'text' && (bTwice || (oDesk.open && oDesk.tool === 'text' && oHit.id === oSession.selected.value))) {
+    bAsksWrite = true
+    take(oHit)
+    return
+  }
   if (bTwice) {
     if (bFitted.value) zoomAt(oSpot, 2.5, true)
     else fit()
     return
   }
-  const aLayers = oSession.doc.value.layers
-  const oHit = [...aLayers].reverse().find((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !oLayer.locked && isOn(oLayer, oSpot)) ?? aLayers.find((oLayer) => oLayer.kind === 'photo')
-  if (oHit) oSession.selected.value = oHit.id
+  // With everything closed, the photo is only being looked at
+  if (!oDesk.open) return
+  const oChosen = oHit ?? aLayers.find((oLayer) => oLayer.kind === 'photo')
+  if (oChosen) take(oChosen)
+}
+function take(oLayer: Layer): void {
+  oSession.selected.value = oLayer.id
+  if (oLayer.kind !== 'text') return
+  oDesk.open = true
+  if (oDesk.tool !== 'layers') oDesk.tool = 'text'
+  if (bAsksWrite) oDesk.tool = 'text'
+}
+/** The keyboard is opened by the click that comes after the finger is lifted: before it, the phone would close it again. */
+let bAsksWrite = false
+function click(): void {
+  if (!bAsksWrite) return
+  bAsksWrite = false
+  oDesk.write?.()
 }
 
 // ---- Life --------------------------------------------------------------------------------------
@@ -290,7 +376,7 @@ onBeforeUnmount(() => {
   oPreview.value = null
 })
 function holdSpace(oEvent: KeyboardEvent): void {
-  if (oEvent.code === 'Space' && !(oEvent.target as HTMLElement).closest('button, input')) {
+  if (oEvent.code === 'Space' && !(oEvent.target as HTMLElement).closest('button, input, textarea')) {
     bSpace = oEvent.type === 'keydown'
     oEvent.preventDefault()
   }
@@ -310,6 +396,21 @@ watch([() => original, bMask, () => oDesk.brush.veil, () => oSession.selected.va
 watch(() => [oDesk.brush.size, oDesk.brush.soft], () => Object.assign(oTip, { x: oStage.value.w / 2, y: oStage.value.h / 2, seen: true }))
 watch(bMask, () => (oTip.seen = false))
 
+function copyText(): void {
+  const oLayer = oFramed.value
+  if (!oLayer) return
+  const oDoc = oSession.doc.value
+  const oCopy = copyOf(oLayer)
+  oSession.edit(addLayer(oDoc, { ...oCopy, name: freeName(oDoc, oCopy.name) }, oLayer.id), 'Duplicar el texto')
+  oSession.selected.value = oCopy.id
+}
+function dropText(): void {
+  const oLayer = oFramed.value
+  if (!oLayer) return
+  oSession.edit(removeLayer(oSession.doc.value, oLayer.id), 'Borrar el texto')
+  oSession.selected.value = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
+  say('Texto borrado. Se recupera al deshacer')
+}
 const toggleLock = (): void => {
   const oLayer = oFramed.value
   if (oLayer) oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { locked: !oLayer.locked }), oLayer.locked ? 'Desbloquear la capa' : 'Bloquear la capa')
@@ -318,7 +419,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
 </script>
 
 <template>
-  <div ref="root" class="stage" :class="{ masking: bMask }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @pointerleave="oTip.seen = false" @wheel.prevent="wheel" @contextmenu.prevent>
+  <div ref="root" class="stage" :class="{ masking: bMask }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @pointerleave="oTip.seen = false" @click="click" @wheel.prevent="wheel" @contextmenu.prevent>
     <canvas ref="canvas" role="img" :aria-label="`${oSession.name.value}, ${oSession.doc.value.w} por ${oSession.doc.value.h} píxeles`" />
     <p v-if="bLoading" class="wait" role="status">Abriendo la foto…</p>
 
@@ -336,12 +437,23 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
       <template v-if="oFramed">
         <template v-if="!oFramed.locked">
           <span v-for="(oCorner, iCorner) in aCorners" :key="iCorner" class="corner" aria-hidden="true" data-corner="yes" :style="{ transform: `translate(${oCorner.x}px, ${oCorner.y}px)` }" />
+          <span v-for="oSide in aSides" :key="oSide.side" class="side" aria-hidden="true" :data-side="oSide.side" :style="{ transform: `translate(${oSide.x}px, ${oSide.y}px) rotate(${oFramed.place.turn}rad)` }" />
         </template>
-        <button type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
+        <div v-if="bActs" class="acts" :style="oLockSpot!" @pointerdown.stop>
+          <button type="button" aria-label="Escribir" @click.stop="oDesk.write?.()"><Icon name="write" :size="19" /></button>
+          <button type="button" aria-label="Duplicar el texto" @click.stop="copyText"><Icon name="copy" :size="19" /></button>
+          <button type="button" aria-label="Borrar el texto" :disabled="oFramed.locked" @click.stop="dropText"><Icon name="bin" :size="19" /></button>
+          <button type="button" :aria-label="oFramed.locked ? 'Desbloquear el texto' : 'Bloquear el texto'" :aria-pressed="oFramed.locked" @click.stop="toggleLock"><Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="19" /></button>
+        </div>
+        <button v-else type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
           <Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="17" />{{ oFramed.locked ? 'Bloqueada' : 'Bloquear' }}
         </button>
       </template>
       <span v-if="bMask && oTip.seen" class="tip" aria-hidden="true" :style="{ width: `${oDesk.brush.size}px`, height: `${oDesk.brush.size}px`, transform: `translate(${oTip.x}px, ${oTip.y}px) translate(-50%, -50%)` }" />
+      <template v-if="oDesk.picking">
+        <p v-if="!oLoupe.seen" class="ask" role="status">Toca la foto y arrastra para coger un color</p>
+        <div v-show="oLoupe.seen" class="loupe" aria-hidden="true" :style="{ borderColor: oLoupe.colour, transform: `translate(${oLoupe.x}px, ${oLoupe.y}px) translate(-50%, ${oLoupe.y > 130 ? '-128px' : '40px'})` }"><canvas ref="glass" width="11" height="11" /></div>
+      </template>
       <button v-if="!bFitted" type="button" class="whole" @pointerdown.stop @click="fit()">Ver entera</button>
     </template>
     <slot />
@@ -360,6 +472,16 @@ circle { fill: #1e1e1e; stroke: var(--accent); stroke-width: 2.5; }
 circle.full { fill: #fff; }
 .corner { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; cursor: nwse-resize; }
 .corner::after { content: ''; position: absolute; inset: 15px; background: #fff; border: 1px solid #c4157a; }
+.side { position: absolute; left: -18px; top: -20px; width: 36px; height: 40px; cursor: ew-resize; }
+.side::after { content: ''; position: absolute; left: 14.5px; top: 9px; width: 7px; height: 22px; border: 1px solid #c4157a; border-radius: 3px; background: #fff; }
+.acts { position: absolute; display: flex; border-radius: var(--r-control); background: rgb(20 20 20 / 0.86); }
+.acts button { display: grid; place-items: center; width: 46px; height: 44px; }
+.acts button:disabled { opacity: 0.35; }
+.acts [aria-pressed='true'] { color: var(--accent-soft); }
+.ask { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.86); font-size: var(--t-small); font-weight: 600; white-space: nowrap; pointer-events: none; }
+.loupe { position: absolute; left: 0; top: 0; width: 88px; height: 88px; overflow: hidden; border: 9px solid; border-radius: 50%; box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgb(0 0 0 / 0.5); pointer-events: none; }
+.loupe canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.loupe::after { content: ''; position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px #fff, 0 0 0 2px rgb(0 0 0 / 0.6); }
 .lock, .whole { position: absolute; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 12px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); color: #fff; font-size: var(--t-small); font-weight: 600; }
 .whole { left: 50%; bottom: 10px; transform: translateX(-50%); }
 .tip { position: absolute; left: 0; top: 0; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 0 0 1px rgb(0 0 0 / 0.35); pointer-events: none; }

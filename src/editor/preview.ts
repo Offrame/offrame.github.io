@@ -7,8 +7,12 @@ import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { Renderer, type Around, type Drawn } from '../engine/renderer'
 import { scanOf } from '../engine/tone'
-import { aspectOf, lookOf, sheetRatio, type Doc, type Layer, type Mask, type Stroke } from '../project/model'
+import { aspectOf, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type Layer, type Mask, type Stroke, type TextLayer } from '../project/model'
 import { openPhoto } from '../project/photos'
+import { areReady, openFonts } from '../text/fonts'
+import { paintText } from '../text/paint'
+import type { TextBody } from '../text/style'
+import { paletteOf } from './palette'
 import { viewOf, type Camera, type Size } from './view'
 
 const COPY_SIDE = 2048
@@ -19,6 +23,17 @@ function squareOf(oFrom: OffscreenCanvas | HTMLCanvasElement, bWide: boolean): H
   const iSide = Math.min(oFrom.width, oFrom.height)
   penOf(oSquare, bWide).drawImage(oFrom, (oFrom.width - iSide) / 2, (oFrom.height - iSide) / 2, iSide, iSide, 0, 0, SQUARE, SQUARE)
   return oSquare
+}
+/** A photo that fills the letters of a text, no larger than needed. */
+export async function fillingFrom(sPicture: string, iLongest: number, bWide: boolean): Promise<HTMLCanvasElement> {
+  const oBitmap = await openPhoto(sPicture)
+  const fScale = Math.min(1, iLongest / Math.max(oBitmap.width, oBitmap.height))
+  const oSheet = document.createElement('canvas')
+  oSheet.width = Math.max(1, Math.round(oBitmap.width * fScale))
+  oSheet.height = Math.max(1, Math.round(oBitmap.height * fScale))
+  penOf(oSheet, bWide).drawImage(oBitmap, 0, 0, oSheet.width, oSheet.height)
+  oBitmap.close()
+  return oSheet
 }
 const MASK_SIDE = 1536
 const STILL = 260
@@ -49,6 +64,16 @@ interface Detail {
   key: string
 }
 
+/** A text that is already painted, and the size it was painted at. */
+interface TextCopy {
+  text: TextBody
+  texture: WebGLTexture
+  wide: number
+  filled: boolean
+}
+const TEXT_SIDE = 4096
+const FILL_SIDE = 1600
+
 export class Preview {
   doc: Doc = { w: 1, h: 1, layers: [] }
   camera: Camera = { x: 0, y: 0, zoom: 1 }
@@ -63,6 +88,10 @@ export class Preview {
   private mLoading = new Map<string, Promise<void>>()
   private mMasks = new Map<string, MaskCopy>()
   private mDetails = new Map<string, Detail>()
+  private mTexts = new Map<string, TextCopy>()
+  /** The photos that fill letters, which are painted and not handed to the chip. */
+  private mFillings = new Map<string, HTMLCanvasElement | null>()
+  private oPainted = document.createElement('canvas')
   private iFrame = 0
   private iStill = 0
   private iRound = 0
@@ -88,6 +117,11 @@ export class Preview {
     if (this.rehearsing) return
     this.doc = oDoc
     for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo' && !this.mCopies.has(oLayer.picture)) void this.load(oLayer.picture)
+    for (const [sLayer, oText] of this.mTexts) {
+      if (oDoc.layers.some(({ id: sId }) => sId === sLayer)) continue
+      this.oRenderer.forget(oText.texture)
+      this.mTexts.delete(sLayer)
+    }
     this.paintSoon()
   }
 
@@ -128,6 +162,7 @@ export class Preview {
   }
   /** What a filter would be tried on: the photo of the layer or, if it has none, what is under it. */
   squareFor(oLayer: Layer): HTMLCanvasElement | undefined {
+    if (oLayer.kind === 'text') return undefined
     if (oLayer.kind === 'photo') return this.mCopies.get(oLayer.picture)?.square
     const aUnder = this.doc.layers.slice(0, this.doc.layers.indexOf(oLayer)).filter((oOne) => !oOne.hidden)
     return this.loading ? undefined : squareOf(this.snap(SQUARE * 2, aUnder), this.bWide)
@@ -138,6 +173,61 @@ export class Preview {
   }
   get loading(): boolean {
     return this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !this.mCopies.has(oLayer.picture))
+  }
+
+  /** The colours that there are most of in the photo of the project. */
+  palette(): string[] {
+    const oFirst = this.doc.layers.find((oLayer) => oLayer.kind === 'photo')
+    const oSquare = oFirst?.kind === 'photo' ? this.mCopies.get(oFirst.picture)?.square : undefined
+    return oSquare ? paletteOf(oSquare.getContext('2d')!.getImageData(0, 0, SQUARE, SQUARE).data) : []
+  }
+  /** What is being seen, as a sheet on which a colour can be read. */
+  still(): HTMLCanvasElement {
+    const oSheet = document.createElement('canvas')
+    oSheet.width = this.oCanvas.width
+    oSheet.height = this.oCanvas.height
+    this.paint()
+    oSheet.getContext('2d', { willReadFrequently: true })!.drawImage(this.oCanvas, 0, 0)
+    return oSheet
+  }
+
+  // ---- Texts -----------------------------------------------------------------------------------
+
+  /** Dots that the sheet of a text takes up on the screen from side to side. */
+  private textWide(oLayer: TextLayer): number {
+    const { box: oBox } = lookOf(oLayer, aspectOf(this.doc))
+    return Math.max(8, Math.min(TEXT_SIDE, oBox.w * this.doc.w * this.camera.zoom * this.fDots))
+  }
+  /** A text is painted again when it changes, and when it is seen at another size. While it grows under the fingers,
+      what there is will do. */
+  private textOf(oLayer: TextLayer, bExact = false): WebGLTexture | undefined {
+    const oKept = this.mTexts.get(oLayer.id)
+    const fWide = this.textWide(oLayer)
+    const fOff = oKept ? fWide / oKept.wide : 0
+    const bSame = oKept?.text === oLayer.text && oKept.filled
+    if (bSame && (bExact ? Math.abs(fOff - 1) < 0.002 : fOff < 1.6 && fOff > 0.3)) return oKept.texture
+    if (!areReady(oLayer.text)) {
+      void openFonts(oLayer.text).then(() => this.paintSoon())
+      return oKept?.texture
+    }
+    const [sFilling] = picturesIn(oLayer)
+    const oFilling = sFilling ? this.fillingOf(sFilling) : undefined
+    paintText(oLayer.text, Math.round(fWide), this.bWide, oFilling ?? undefined, this.oPainted)
+    const oTexture = this.oRenderer.upload(this.oPainted, oKept?.texture, true)
+    this.mTexts.set(oLayer.id, { text: oLayer.text, texture: oTexture, wide: fWide, filled: !sFilling || oFilling !== undefined })
+    return oTexture
+  }
+  private fillingOf(sPicture: string): HTMLCanvasElement | null | undefined {
+    if (this.mFillings.has(sPicture)) return this.mFillings.get(sPicture) ?? undefined
+    this.mFillings.set(sPicture, null)
+    void fillingFrom(sPicture, FILL_SIDE, this.bWide).then(
+      (oSheet) => {
+        this.mFillings.set(sPicture, oSheet)
+        this.paintSoon()
+      },
+      (oError: Error) => this.tell.missing(oError.message),
+    )
+    return undefined
   }
 
   // ---- Masks -----------------------------------------------------------------------------------
@@ -185,8 +275,12 @@ export class Preview {
   private drawn(oLayer: Layer, bDetail: boolean): Drawn | null {
     const oLook = lookOf(oLayer, aspectOf(this.doc))
     const oMask = this.maskOf(oLayer)
-    const oShared = { look: oLook, mask: oMask && { texture: oMask.texture, inverse: oMask.mask.inverse } }
+    const oShared = { look: oLook, mask: oMask && { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
     if (oLayer.kind === 'adjust') return oShared
+    if (oLayer.kind === 'text') {
+      const oTexture = this.textOf(oLayer)
+      return oTexture ? { ...oShared, texture: oTexture } : null
+    }
     const oCopy = this.mCopies.get(oLayer.picture)
     if (!oCopy) return null
     const oDetail = bDetail ? this.mDetails.get(oLayer.id) : undefined
@@ -209,10 +303,17 @@ export class Preview {
     this.oRenderer.draw(this.pile(true), {
       view: viewOf(this.camera, this.doc, this.oStage),
       aspect: aspectOf(this.doc),
-      screen: { stage: this.aStage, square: this.rehearsing ? 0 : 8 * this.fDots, veil: (oVeiled && this.drawn(oVeiled, false)) ?? undefined },
+      screen: { stage: this.aStage, square: this.rehearsing ? 0 : 8 * this.fDots, veil: oVeiled && this.veiled(oVeiled) },
     })
     clearTimeout(this.iStill)
     this.iStill = window.setTimeout(() => void this.sharpen(), STILL)
+  }
+
+  /** What tints the part that a mask hides: the layer or, when the mask is of the page, all of it. */
+  private veiled(oLayer: Layer): Drawn | undefined {
+    const oMask = this.maskOf(oLayer)
+    if (!oMask) return undefined
+    return { look: masksPage(oLayer) ? { ...lookOf(oLayer, 1), box: WHOLE, turn: 0, leanX: 0, leanY: 0 } : lookOf(oLayer, aspectOf(this.doc)), mask: { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
   }
 
   /** The whole document, or some of its layers, in a small picture of its own. */
@@ -256,6 +357,13 @@ export class Preview {
       this.mDetails.delete(sLayer)
     }
     if (!oSight) return
+    // The letters, at the size at which they have stayed
+    for (const oLayer of this.doc.layers) {
+      if (oLayer.kind !== 'text' || oLayer.hidden || !areReady(oLayer.text)) continue
+      const oWas = this.mTexts.get(oLayer.id)
+      this.textOf(oLayer, true)
+      if (this.mTexts.get(oLayer.id) !== oWas) this.paintSoon()
+    }
     for (const oLayer of this.doc.layers) {
       if (oLayer.kind !== 'photo' || oLayer.hidden || this.mDetails.has(oLayer.id)) continue
       const oCopy = this.mCopies.get(oLayer.picture)

@@ -3,7 +3,7 @@
 
 import { computed, ref, shallowRef } from 'vue'
 import { History, type PackedHistory } from './history'
-import { findLayer, newDoc, newId, picturesOf, type Doc, type Layer } from './model'
+import { findLayer, newDoc, newId, picturesOf, renamePictures, type Doc, type Layer } from './model'
 import type { FreshPicture } from './photos'
 import { allCards, dropPictures, getPicture, getProject, pictureIds, putPicture, putProject } from './vault'
 
@@ -149,6 +149,6 @@ export async function copyProject(oCard: Card): Promise<void> {
     await putPicture(mNames.get(sPicture)!, sId, oKept.note, oKept.bytes.slice().buffer)
   }
   const sName = `${oCard.name} copia`
-  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => (oLayer.kind === 'photo' ? { ...oLayer, picture: mNames.get(oLayer.picture) ?? oLayer.picture } : oLayer)) }
+  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => renamePictures(oLayer, (sPicture) => mNames.get(sPicture) ?? sPicture)) }
   await putProject(sId, { ...oSaved, name: sName, created: Date.now(), history: oHistory }, { ...oCard, id: sId, name: sName, created: Date.now(), changed: Date.now() })
 }

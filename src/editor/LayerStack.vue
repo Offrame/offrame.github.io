@@ -88,7 +88,7 @@ const pick = (sLayer: string): void => {
   <div ref="root" class="apart" @pointerdown.stop="down" @pointermove.stop="move" @pointerup.stop="up" @pointercancel.stop="up" @wheel.stop.prevent>
     <div class="world" :class="{ held: bHeld }" :style="{ width: `${oSheet.w}px`, height: `${oSheet.h}px`, transform: bOpen ? `rotateX(${TILT}deg) rotateZ(${fTurn}deg)` : 'rotateX(0deg) rotateZ(0deg)' }">
       <button v-for="(oLayer, iLayer) in doc.layers" :key="oLayer.id" type="button" class="sheet" :class="{ on: oLayer.id === oSession.selected.value, off: oLayer.hidden }" :aria-label="oLayer.name" :aria-pressed="oLayer.id === oSession.selected.value" :style="{ transform: `translateZ(${rise(iLayer)}px)` }" @click="pick(oLayer.id)">
-        <canvas v-if="oLayer.kind === 'photo'" ref="sheets" :data-layer="oLayer.id" />
+        <canvas v-if="oLayer.kind !== 'adjust'" ref="sheets" :data-layer="oLayer.id" />
         <span v-else class="change"><Icon name="adjust" :size="34" /></span>
       </button>
     </div>

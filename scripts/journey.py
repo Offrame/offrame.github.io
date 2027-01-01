@@ -12,20 +12,21 @@ from datetime import datetime, timedelta
 import time
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 from playwright.sync_api import expect, sync_playwright
 
 PAGE = 'http://localhost:4175/'
 sPhoto = sys.argv[1]
 SHOTS = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 ART = Path(__file__).parent.parent / 'src/assets/menu'
+FONT = Path(__file__).parent.parent / 'node_modules/@fontsource/shrikhand/files/shrikhand-latin-400-normal.woff2'
 
 # Everything that is kept, as it is kept
 KEPT = """async () => {
   const oBase = await new Promise((fnDone) => { const o = indexedDB.open('offrame'); o.onsuccess = () => fnDone(o.result) })
   const all = (s) => new Promise((fnDone) => { const o = oBase.transaction(s).objectStore(s).getAll(); o.onsuccess = () => fnDone(o.result) })
   const mFound = {}
-  for (const s of ['cards', 'projects', 'pictures', 'filters']) {
+  for (const s of ['cards', 'projects', 'pictures', 'filters', 'styles', 'fonts']) {
     const aKept = await all(s)
     mFound[s] = { count: aKept.length, text: aKept.map((o) => new TextDecoder('latin1').decode(o.data)).join('') }
   }
@@ -179,6 +180,57 @@ with sync_playwright() as p:
     tap((fX - 40, fY), (fX, fY), (fX + 40, fY))
     expect(oPage.locator('.list li').first).to_contain_text('con máscara')
 
+    # A text: written, with two words that look different, hidden behind something and with a font of their own
+    oPage.get_by_role('button', name='Texto', exact=True).click()
+    oPage.get_by_role('button', name='Estilo Neón').click()
+    expect(oPage.get_by_label('Palabras del texto')).to_be_focused()
+    oPage.keyboard.type('Hola desde la cima')
+    oPage.get_by_role('button', name='Listo').click()
+    expect(oPage.locator('.list li, .views')).to_have_count(1)
+    shot('3-texto')
+    oPage.get_by_role('tab', name='Color').click()
+    oPage.locator('.words button', has_text='cima').click()
+    oPage.get_by_role('button', name='Color #ffc42e').click()
+    oPage.get_by_role('tab', name='Formato').click()
+    oPage.locator('.words button', has_text='Hola').click()
+    oPage.get_by_role('slider', name='Tamaño').fill('160')
+    oPage.get_by_role('tab', name='Curva').click()
+    oPage.get_by_role('slider', name='Curva').fill('20')
+    oPage.get_by_role('tab', name='Contorno').click()
+    oPage.get_by_role('button', name='Añadir', exact=True).click()
+    oPage.get_by_role('tab', name='Estilos').click()
+    oPage.get_by_role('button', name='Guardar', exact=True).click()
+    oPage.get_by_label('Nombre del estilo').fill('Cartel')
+    oPage.get_by_role('button', name='Guardar', exact=True).last.click()
+    expect(oPage.get_by_role('button', name='Estilo Cartel')).to_be_visible()
+    oPage.get_by_role('tab', name='Detrás').click()
+    oPage.mouse.move(fX + 20, fY - 30)
+    oPage.mouse.down()
+    oPage.mouse.move(fX + 90, fY + 30, steps=10)
+    oPage.mouse.up()
+    oPage.get_by_role('tab', name='Fuente').click()
+    oPage.get_by_role('tab', name='Mías').click()
+    oPage.locator('.add input').set_input_files(FONT)
+    oOwn = oPage.locator('.grid button', has_text='shrikhand')
+    expect(oOwn).to_have_attribute('aria-pressed', 'true')
+    oPage.wait_for_timeout(800)
+    oBefore = look()
+    oPage.get_by_role('button', name='Borrar la elegida').click()
+    expect(oOwn).to_have_count(0)
+    oPage.wait_for_timeout(800)
+    # Without the notice, which comes down from the top
+    iFrom = oBefore.height // 5
+    fApart = sum(ImageStat.Stat(ImageChops.difference(*(oOne.crop((0, iFrom, oOne.width, oOne.height)) for oOne in (oBefore, look())))).mean) / 3
+    assert fApart < 0.3, f'Taking a font out of the list has changed the text: {fApart}'
+    shot('3-texto-hecho')
+
+    # Going back to the light is going back to the photo, and the text stays as a layer
+    oPage.get_by_role('button', name='Ajustar').click()
+    expect(oPage.locator('.adjust .whom')).to_have_text('Foto 3')
+    oPage.get_by_role('button', name='Capas').click()
+    expect(oPage.locator('.list li')).to_have_count(4)
+    expect(oPage.locator('.list li', has_text='Hola desde la cima')).to_contain_text('con máscara')
+
     # What is locked does not move
     oPage.get_by_role('button', name='Foto 2', exact=True).click()
     oPage.get_by_role('button', name='Bloquear Foto 2').click()
@@ -206,9 +258,11 @@ with sync_playwright() as p:
     iTop = round((oSeen.height - iHigh) / 2)
     oSmall = oOut.convert('RGB').resize((oSeen.width, iHigh), Image.LANCZOS)
     oCut = oSeen.crop((0, iTop, oSeen.width, iTop + iHigh))
-    fApart = sum(ImageStat.Stat(ImageChops.difference(oSmall, oCut)).mean) / 3
+    # A small photo has less detail than the screen: what matters is that everything has its colour and its place
+    oSoft = ImageFilter.GaussianBlur(2.5)
+    fApart = sum(ImageStat.Stat(ImageChops.difference(oSmall.filter(oSoft), oCut.filter(oSoft))).mean) / 3
     print(f'Exported against seen: {fApart:.2f} of 255 on average')
-    assert fApart < 3, fApart
+    assert fApart < 2, fApart
     mExif = oOut.getexif()
     assert not mExif.get_ifd(0x8825) and 0x0110 not in mExif, 'It still says where or with what it was taken'
     oTaken = datetime.strptime(mExif.get_ifd(0x8769)[0x9003], '%Y:%m:%d %H:%M:%S')
@@ -241,8 +295,8 @@ with sync_playwright() as p:
     mKept = oPage.evaluate(KEPT)
     assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 3, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
     assert mKept['readable'] is False, 'The key can be taken out'
-    for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone', 'Prueba'):
-        assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures', 'filters')), sClue
+    for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone', 'Prueba', 'Cartel', 'Hola', 'wOF2'):
+        assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures', 'filters', 'styles', 'fonts')), sClue
     print('Kept sealed: nothing can be read from outside')
 
     # Copies are their own, and deleting leaves nothing behind
@@ -262,7 +316,7 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Borrar todo').click()
     oPage.get_by_role('button', name='Borrar todo para siempre').click()
     expect(oPage.get_by_text('0 proyectos guardados')).to_be_visible()
-    assert sum(oPage.evaluate(KEPT)[s]['count'] for s in ('cards', 'projects', 'pictures', 'filters')) == 0
+    assert sum(oPage.evaluate(KEPT)[s]['count'] for s in ('cards', 'projects', 'pictures', 'filters', 'styles', 'fonts')) == 0
 
     # The livelier colours of a phone come out as they went in
     LIVELY = (20, 200, 180)

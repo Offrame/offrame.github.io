@@ -25,7 +25,8 @@ export interface Drawn {
   around?: Around
   /** The piece of the layer that the texture holds. */
   part?: Box
-  mask?: { texture: WebGLTexture; inverse: boolean }
+  /** One that is of the page stays where it is when the layer moves. */
+  mask?: { texture: WebGLTexture; inverse: boolean; page?: boolean }
 }
 export interface View {
   /** The piece of the document that the canvas shows. */
@@ -145,11 +146,16 @@ export class Renderer {
     this.aSheets = [this.sheet(iWide, iHigh), this.sheet(iWide, iHigh)]
   }
 
-  /** Puts a picture in the chip, or changes the one a texture holds. */
-  upload(oPicture: Picture, oTexture: WebGLTexture = this.blank(0, 0)): WebGLTexture {
+  /** Puts a picture in the chip, or changes the one a texture holds. With smaller copies of it, what has fine
+      lines, such as letters, stays clean when it is seen small. */
+  upload(oPicture: Picture, oTexture: WebGLTexture = this.blank(0, 0), bCopies = false): WebGLTexture {
     const oGl = this.gl
     this.hold(0, oTexture)
     oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA8, oGl.RGBA, oGl.UNSIGNED_BYTE, oPicture)
+    if (bCopies) {
+      oGl.texParameteri(oGl.TEXTURE_2D, oGl.TEXTURE_MIN_FILTER, oGl.LINEAR_MIPMAP_LINEAR)
+      oGl.generateMipmap(oGl.TEXTURE_2D)
+    }
     return oTexture
   }
   forget(...aTextures: (WebGLTexture | undefined)[]): void {
@@ -324,6 +330,7 @@ export class Renderer {
     this.gl.uniformMatrix3fv(at('uInto'), false, [a, d, g, b, e, h, c, f, i])
     this.hold(2, oMask?.texture ?? this.oFull)
     this.gl.uniform1i(at('uInverse'), oMask?.inverse ? 1 : 0)
+    this.gl.uniform1i(at('uOnPage'), oMask?.page ? 1 : 0)
   }
 
   /** Waits until the chip has really finished: reading a pixel back is the only sure way. */

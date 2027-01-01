@@ -1,7 +1,7 @@
 /* The arithmetic of looking at a document: where it is on the screen, and where on it a finger is. */
 
 import type { Box, Spot } from '../engine/recipe'
-import { heightOf, type PhotoLayer, type Place } from '../project/model'
+import { heightOf, type Place, type Placed } from '../project/model'
 
 export type { Spot }
 /** Where the document is on the stage: its corner, and how many points each of its pixels takes. */
@@ -77,7 +77,7 @@ export interface Guides {
   y?: number
 }
 /** Brings the centre or the edges of a layer to those of the document when they are almost there. */
-export function snapPlace(oLayer: PhotoLayer, oPlace: Place, oDoc: Size, fReach: number): { place: Place; guides: Guides } {
+export function snapPlace(oLayer: Placed, oPlace: Place, oDoc: Size, fReach: number): { place: Place; guides: Guides } {
   const fHigh = heightOf({ ...oLayer, place: oPlace }, oDoc.w / oDoc.h)
   const bStraight = Math.abs(Math.sin(oPlace.turn * 2)) < 1e-6
   const bLying = bStraight && Math.abs(Math.sin(oPlace.turn)) > 0.5

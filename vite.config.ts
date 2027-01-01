@@ -21,7 +21,7 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.ts',
       injectRegister: false,
-      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'], rollupFormat: 'iife' },
+      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,txt}'], rollupFormat: 'iife' },
       includeAssets: ['icons/favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: {
         name: APP_NAME,

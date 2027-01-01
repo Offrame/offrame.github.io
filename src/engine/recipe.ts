@@ -80,6 +80,8 @@ export interface Stand {
   /** Leaning back or to one side, as a sheet that is not seen head on. From -1 to 1. */
   leanX?: number
   leanY?: number
+  /** The side by which the depth of the leaning is measured, in heights of the document. Without it, the longest of the box. */
+  deep?: number
 }
 
 /** The part of the document that two boxes share, or null when they do not touch. */
@@ -113,14 +115,14 @@ export function invert([a, b, c, d, e, f, g, h, i]: Path): Path {
 const MOST_LEAN = 0.62
 /** Takes a point of the layer, in fractions of it, to where it is in the document.
     `fAspect` is the width of the document divided by its height: a turn is only a turn in real proportions. */
-export function ontoDoc({ box: oBox, turn: fTurn = 0, flipX: bFlipX, flipY: bFlipY, leanX: fLeanX = 0, leanY: fLeanY = 0 }: Stand, fAspect: number): Path {
+export function ontoDoc({ box: oBox, turn: fTurn = 0, flipX: bFlipX, flipY: bFlipY, leanX: fLeanX = 0, leanY: fLeanY = 0, deep: fDeep }: Stand, fAspect: number): Path {
   const fWide = oBox.w * fAspect
   const fHigh = oBox.h
   // From fractions to a sheet that is centred, in heights of the document
   const aSheet: Path = [(bFlipX ? -1 : 1) * fWide, 0, (bFlipX ? 0.5 : -0.5) * fWide, 0, (bFlipY ? -1 : 1) * fHigh, (bFlipY ? 0.5 : -0.5) * fHigh, 0, 0, 1]
   const fBack = fLeanX * MOST_LEAN
   const fSide = fLeanY * MOST_LEAN
-  const fFar = Math.max(fWide, fHigh) * 1.5
+  const fFar = (fDeep ?? Math.max(fWide, fHigh)) * 1.5
   const aLean: Path = [Math.cos(fSide), 0, 0, Math.sin(fSide) * Math.sin(fBack), Math.cos(fBack), 0, (-Math.sin(fSide) * Math.cos(fBack)) / fFar, Math.sin(fBack) / fFar, 1]
   const fCos = Math.cos(fTurn)
   const fSin = Math.sin(fTurn)

@@ -2,7 +2,7 @@
    behind it. That is why a crop can always be opened again. */
 
 import type { Box, Spot } from '../engine/recipe'
-import { aspectOf, cornersOf, type Doc, type Layer, type Mask, type PhotoLayer } from './model'
+import { aspectOf, cornersOf, masksPage, type Doc, type Layer, type Mask, type PhotoLayer } from './model'
 
 export interface Crop {
   /** The point of the document that is in the middle of the frame, in pixels. */
@@ -119,12 +119,14 @@ export function cropDoc(oDoc: Doc, oCrop: Crop, bLoose = false): Doc {
     return { x: (oFlat.x - oFrame.x - (oCrop.w - w) / 2) / w, y: (oFlat.y - oFrame.y - (oCrop.h - h) / 2) / h }
   }
   const oFloor = floorOf(oDoc)
+  // Turned round, letters could not be read: what is written changes place and nothing else
   const moved = (oLayer: Layer): Layer => {
-    if (oLayer.kind !== 'photo') return oLayer.mask ? { ...oLayer, mask: moveMask(oLayer.mask, move, oDoc.w / w) } : oLayer
+    const oMask = oLayer.mask && masksPage(oLayer) ? moveMask(oLayer.mask, move, oDoc.w / w) : oLayer.mask
+    if (oLayer.kind === 'adjust') return oMask ? { ...oLayer, mask: oMask } : oLayer
     const { place: oWas } = oLayer
     const { leanX: fLeanX = 0, leanY: fLeanY = 0 } = oLayer === oFloor ? oCrop : oWas
-    const oPlace = { ...oWas, ...move(oWas.x, oWas.y), w: (oWas.w * oDoc.w) / w, turn: (oCrop.flip ? -oWas.turn : oWas.turn) + fTurn, flipX: oCrop.flip ? !oWas.flipX : oWas.flipX, leanX: fLeanX, leanY: oCrop.flip ? -fLeanY : fLeanY }
-    return { ...oLayer, place: { ...oPlace, turn: Math.atan2(Math.sin(oPlace.turn), Math.cos(oPlace.turn)) } }
+    const oPlace = { ...oWas, ...move(oWas.x, oWas.y), w: (oWas.w * oDoc.w) / w, turn: (oCrop.flip ? -oWas.turn : oWas.turn) + fTurn, flipX: oCrop.flip && oLayer.kind === 'photo' ? !oWas.flipX : oWas.flipX, leanX: fLeanX, leanY: oCrop.flip ? -fLeanY : fLeanY }
+    return { ...oLayer, ...(oMask && { mask: oMask }), place: { ...oPlace, turn: Math.atan2(Math.sin(oPlace.turn), Math.cos(oPlace.turn)) } }
   }
   return { ...oDoc, w, h, layers: oDoc.layers.map(moved) }
 }

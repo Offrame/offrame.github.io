@@ -3,8 +3,9 @@
 
 import { canBeWide } from '../engine/colour'
 import { filterById } from '../engine/filters'
-import { BLENDS, CORNERS, follow, ontoDoc, PLAIN, type Blend, type Recipe, type Spot } from '../engine/recipe'
+import { BLENDS, CORNERS, follow, ontoDoc, PLAIN, WHOLE, type Blend, type Recipe, type Spot, type Stand } from '../engine/recipe'
 import type { Look } from '../engine/renderer'
+import type { Fill, TextBody } from '../text/style'
 import { mix, toneOf, type Tone } from '../engine/tone'
 
 /** Where a picture sits: its centre and its width as fractions of the document. The height follows from its proportions. */
@@ -75,7 +76,24 @@ export interface PhotoLayer extends LayerBase {
 export interface AdjustLayer extends LayerBase {
   kind: 'adjust'
 }
-export type Layer = PhotoLayer | AdjustLayer
+/** Words. Its place is the one of the frame that the letters fill; what sticks out of it, such as a shadow, goes apart,
+    so that giving it one does not move the text. */
+export interface TextLayer extends LayerBase {
+  kind: 'text'
+  text: TextBody
+  /** Width of the frame divided by its height, and how many ems wide it is. */
+  ratio: number
+  wide: number
+  /** What sticks out of the frame, sideways and up and down, in ems. */
+  margin: { x: number; y: number }
+  place: Place
+}
+export type Placed = PhotoLayer | TextLayer
+export type Layer = Placed | AdjustLayer
+export const isPlaced = (oLayer?: Layer): oLayer is Placed => !!oLayer && oLayer.kind !== 'adjust'
+/** The mask of a photo goes with it. The one of a text or of an adjustment stays on the page: what is in front of a text
+    does not move when the text does. */
+export const masksPage = (oLayer: Layer): boolean => oLayer.kind !== 'photo'
 
 export interface Doc {
   w: number
@@ -86,7 +104,7 @@ export interface Doc {
   layers: Layer[]
 }
 
-export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', adjust: 'Ajuste' }
+export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', text: 'Texto', adjust: 'Ajuste' }
 export const BLEND_TEXT: Record<Blend, string> = {
   normal: 'Normal', multiply: 'Multiplicar', screen: 'Trama', overlay: 'Superponer', darken: 'Oscurecer', lighten: 'Aclarar', 'color-dodge': 'Sobreexponer',
   'color-burn': 'Subexponer', 'hard-light': 'Luz fuerte', 'soft-light': 'Luz suave', difference: 'Diferencia', color: 'Color', luminosity: 'Luminosidad',
@@ -106,14 +124,15 @@ export const CENTRED: Place = { x: 0.5, y: 0.5, w: 1, turn: 0, flipX: false, fli
 const fresh = (sName: string): LayerBase => ({ id: newId(), name: sName, hidden: false, locked: false, opacity: 100, blend: 'normal', recipe: { ...PLAIN } })
 
 export const photoLayer = (sName: string, sPicture: string, fRatio: number, oPlace: Partial<Place> = {}): PhotoLayer => ({ ...fresh(sName), kind: 'photo', picture: sPicture, ratio: fRatio, place: { ...CENTRED, ...oPlace } })
+export const textLayer = (sName: string, oOwn: Pick<TextLayer, 'text' | 'ratio' | 'wide' | 'margin'>, oPlace: Partial<Place>): TextLayer => ({ ...fresh(sName), kind: 'text', ...oOwn, place: { ...CENTRED, ...oPlace } })
 export const adjustLayer = (sName: string): AdjustLayer => ({ ...fresh(sName), kind: 'adjust' })
 /** The photo a project starts with. It begins locked: it is the floor everything else stands on. */
 export const newDoc = (sPicture: string, iWide: number, iHigh: number, bLively = false): Doc => ({ ...fitLimits(iWide, iHigh), ...(bLively && { wide: true }), layers: [{ ...photoLayer('Foto', sPicture, iWide / iHigh), locked: true }] })
 
 export const isWide = (oDoc: Doc): boolean => !!oDoc.wide && canBeWide()
 export const aspectOf = (oDoc: Doc): number => oDoc.w / oDoc.h
-/** Height of a picture as a fraction of the document. */
-export const heightOf = (oLayer: PhotoLayer, fAspect: number): number => (oLayer.place.w * fAspect) / oLayer.ratio
+/** Height of a layer as a fraction of the document. */
+export const heightOf = (oLayer: Placed, fAspect: number): number => (oLayer.place.w * fAspect) / oLayer.ratio
 
 export const toneOfWorn = ({ id: sId, amount: iAmount, own: oOwn }: Worn): Tone =>
   oOwn ? mix([mix(...(oOwn.under ? [[toneOfWorn(oOwn.under), 1] as [Tone, number]] : []), [toneOf(oOwn.recipe), 1]), iAmount / 100]) : mix([filterById(sId)?.tone ?? {}, iAmount / 100])
@@ -126,16 +145,27 @@ export function toneOfLayer(oLayer: Layer): Tone {
   mTones.set(oLayer, oTone)
   return oTone
 }
-export function lookOf(oLayer: Layer, fAspect: number): Look {
-  const oShared = { opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer) }
-  if (oLayer.kind === 'adjust') return { ...oShared, box: { x: 0, y: 0, w: 1, h: 1 } }
+/** Where the frame of a layer is. */
+export function standOf(oLayer: Layer, fAspect: number): Stand {
+  if (oLayer.kind === 'adjust') return { box: WHOLE }
   const { x: fX, y: fY, w: fWide, ...oRest } = oLayer.place
   const fHigh = heightOf(oLayer, fAspect)
-  return { ...oShared, box: { x: fX - fWide / 2, y: fY - fHigh / 2, w: fWide, h: fHigh }, ...oRest }
+  return { box: { x: fX - fWide / 2, y: fY - fHigh / 2, w: fWide, h: fHigh }, ...oRest }
 }
-/** Where the corners of a picture are, in fractions of the document. */
-export function cornersOf(oLayer: PhotoLayer, fAspect: number): Spot[] {
-  const oPath = ontoDoc(lookOf(oLayer, fAspect), fAspect)
+/** And where what is painted of it is, which for a text is more than its frame. */
+export function lookOf(oLayer: Layer, fAspect: number): Look {
+  const oStand = standOf(oLayer, fAspect)
+  const oShared = { opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer) }
+  if (oLayer.kind !== 'text') return { ...oStand, ...oShared }
+  const { x, y, w, h } = oStand.box
+  const fEm = w / oLayer.wide
+  const fSide = oLayer.margin.x * fEm
+  const fOver = oLayer.margin.y * fEm * fAspect
+  return { ...oStand, ...oShared, box: { x: x - fSide, y: y - fOver, w: w + fSide * 2, h: h + fOver * 2 }, deep: Math.max(w * fAspect, h) }
+}
+/** Where the corners of a layer are, in fractions of the document. */
+export function cornersOf(oLayer: Placed, fAspect: number): Spot[] {
+  const oPath = ontoDoc(standOf(oLayer, fAspect), fAspect)
   return CORNERS.map(([fX, fY]) => follow(oPath, fX, fY))
 }
 /** Proportions of the sheet that a mask is painted on. */
@@ -151,7 +181,7 @@ export const coverWidth = (fRatio: number, fAspect: number): number => Math.max(
 // ---- Edits -------------------------------------------------------------------------------------
 
 export const findLayer = (oDoc: Doc, sId: string): Layer | undefined => oDoc.layers.find((oLayer) => oLayer.id === sId)
-export const changeLayer = (oDoc: Doc, sId: string, oChange: Partial<LayerBase> | Partial<PhotoLayer>): Doc => ({
+export const changeLayer = (oDoc: Doc, sId: string, oChange: Partial<LayerBase> | Partial<PhotoLayer> | Partial<TextLayer>): Doc => ({
   ...oDoc,
   layers: oDoc.layers.map((oLayer) => (oLayer.id === sId ? ({ ...oLayer, ...oChange } as Layer) : oLayer)),
 })
@@ -173,7 +203,7 @@ export function moveLayer(oDoc: Doc, sId: string, iTo: number): Doc {
 export function copyOf(oLayer: Layer): Layer {
   const oCopy = { ...oLayer, id: newId(), name: `${oLayer.name.replace(/ copia( \d+)?$/, '')} copia`, locked: false }
   // A little to one side, so that it can be seen that there are two
-  return oCopy.kind === 'photo' && oCopy.place.w < 1 ? { ...oCopy, place: { ...oCopy.place, x: oCopy.place.x + 0.03, y: oCopy.place.y + 0.03 } } : oCopy
+  return isPlaced(oCopy) && oCopy.place.w < 1 ? { ...oCopy, place: { ...oCopy.place, x: oCopy.place.x + 0.03, y: oCopy.place.y + 0.03 } } : oCopy
 }
 /** A name that is not taken yet: Foto, Foto 2, Foto 3. */
 export function freeName(oDoc: Doc, sBase: string): string {
@@ -183,6 +213,17 @@ export function freeName(oDoc: Doc, sBase: string): string {
   while (aTaken.has(`${sBase} ${iNumber}`)) iNumber++
   return `${sBase} ${iNumber}`
 }
-export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => oDoc.layers.flatMap((oLayer) => (oLayer.kind === 'photo' ? [oLayer.picture] : []))))
+/** The photo that fills the letters of a text, for each of its looks. */
+const fillsOf = ({ style: oStyle, spans: aSpans }: TextBody): string[] => [oStyle.fill, ...aSpans.flatMap(({ own: oOwn }) => oOwn.fill ?? [])].flatMap((oFill) => (oFill.kind === 'picture' ? [oFill.picture] : []))
+export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
+export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => oDoc.layers.flatMap(picturesIn)))
+/** The same layer with other names for its pictures. */
+export function renamePictures(oLayer: Layer, rename: (sPicture: string) => string): Layer {
+  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture) }
+  if (oLayer.kind !== 'text') return oLayer
+  const renamed = (oFill: Fill): Fill => (oFill.kind === 'picture' ? { ...oFill, picture: rename(oFill.picture) } : oFill)
+  const { style: oStyle, spans: aSpans } = oLayer.text
+  return { ...oLayer, text: { ...oLayer.text, style: { ...oStyle, fill: renamed(oStyle.fill) }, spans: aSpans.map((oSpan) => (oSpan.own.fill ? { ...oSpan, own: { ...oSpan.own, fill: renamed(oSpan.own.fill) } } : oSpan)) } }
+}
 
 export const EMPTY_MASK: Mask = { from: 'all', strokes: [], inverse: false }

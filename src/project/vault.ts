@@ -3,7 +3,7 @@
    what can be seen from outside is how many things there are and what they weigh. */
 
 const BASE = 'offrame'
-const SHELVES = ['keys', 'cards', 'projects', 'pictures', 'filters'] as const
+const SHELVES = ['keys', 'cards', 'projects', 'pictures', 'filters', 'styles', 'fonts'] as const
 type Shelf = (typeof SHELVES)[number]
 export interface Sealed {
   iv: Uint8Array<ArrayBuffer>
@@ -24,7 +24,7 @@ const finish = (oDeal: IDBTransaction): Promise<void> =>
 let oOpening: Promise<IDBDatabase> | undefined
 function open(): Promise<IDBDatabase> {
   return (oOpening ??= new Promise<IDBDatabase>((fnDone, fnFail) => {
-    const oAsk = indexedDB.open(BASE, 2)
+    const oAsk = indexedDB.open(BASE, 3)
     oAsk.onupgradeneeded = () => {
       for (const sShelf of SHELVES) {
         if (oAsk.result.objectStoreNames.contains(sShelf)) continue
@@ -130,12 +130,25 @@ export async function getProject<T>(sId: string): Promise<T | null> {
   return oKept ? (await read<T>(oKept)).note : null
 }
 export const allCards = <T>(): Promise<T[]> => allOf<T>('cards')
-export const allFilters = <T>(): Promise<T[]> => allOf<T>('filters')
-export async function putFilter(sId: string, oNote: unknown): Promise<void> {
-  const oKept = await keep(sId, sId, oNote)
-  await deal(['filters'], 'readwrite', (shelf) => shelf('filters').put(oKept))
+/** What the person makes or brings to use in any project. */
+export type OwnShelf = 'filters' | 'styles' | 'fonts'
+export const allOwn = <T>(sShelf: OwnShelf): Promise<T[]> => allOf<T>(sShelf)
+export async function putOwn(sShelf: OwnShelf, sId: string, oNote: unknown, oBytes?: ArrayBuffer): Promise<void> {
+  const oKept = await keep(sId, sId, oNote, oBytes)
+  await deal([sShelf], 'readwrite', (shelf) => shelf(sShelf).put(oKept))
 }
-export const dropFilter = (sId: string): Promise<void> => deal(['filters'], 'readwrite', (shelf) => shelf('filters').delete(sId))
+export const dropOwn = (sShelf: OwnShelf, sId: string): Promise<void> => deal([sShelf], 'readwrite', (shelf) => shelf(sShelf).delete(sId))
+export async function bytesOf(sShelf: OwnShelf, sId: string): Promise<ArrayBuffer | null> {
+  const oKept = await look<Kept | undefined>(sShelf, (oShelf) => oShelf.get(sId))
+  return oKept ? (await read(oKept)).bytes.slice().buffer : null
+}
+/** Every project that is kept, one after another: they do not have to be in memory all at once. */
+export async function* eachProject<T>(): AsyncGenerator<T> {
+  for (const oId of await look('projects', (oShelf) => oShelf.getAllKeys())) {
+    const oProject = await getProject<T>(String(oId)).catch(() => null)
+    if (oProject) yield oProject
+  }
+}
 async function allOf<T>(sShelf: Shelf): Promise<T[]> {
   const aKept = (await look(sShelf, (oShelf) => oShelf.getAll())) as Kept[]
   // One that cannot be read does not take the rest away

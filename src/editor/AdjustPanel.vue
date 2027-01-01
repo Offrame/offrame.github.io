@@ -117,7 +117,7 @@ watch(oLayer, (oNow, oWas) => {
 </template>
 
 <style scoped>
-.adjust { display: flex; flex-direction: column; min-height: 224px; }
+.adjust { display: flex; flex-direction: column; min-height: 228px; }
 .groups { display: flex; justify-content: space-between; padding: 0 var(--edge); }
 .groups button { display: flex; align-items: center; height: 44px; color: #b0b0b0; font-weight: 500; }
 .groups [aria-selected='true'] { color: #fff; font-weight: 700; }

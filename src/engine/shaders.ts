@@ -32,6 +32,7 @@ uniform mat3 uInto;    // From the document to the layer
 uniform vec4 uPart;    // Piece of the layer that the texture holds
 uniform bool uAdjusts; // The layer has no picture: it changes what is under it
 uniform bool uInverse;
+uniform bool uOnPage;  // The mask belongs to the page and not to the layer
 uniform float uOpacity;
 uniform int uBlend;
 
@@ -237,7 +238,7 @@ void main() {
   vec2 oAway = min(oIn, 1.0 - oIn) / max(oPixel, 1e-7);
   float fStrength = oFlat.z > 0.0 ? clamp(min(oAway.x, oAway.y) + 0.502, 0.0, 1.0) : 0.0;
   if (fStrength <= 0.0) { oColor = oBack; return; }
-  float fMask = texture(uMask, oIn).r;
+  float fMask = texture(uMask, uOnPage ? uView.xy + vAt * uView.zw : oIn).r;
   fStrength *= uOpacity * (uInverse ? 1.0 - fMask : fMask);
 
   vec4 oOwn = picture(oIn);
@@ -282,6 +283,7 @@ uniform sampler2D uMask;
 uniform bool uScreen;   // On the screen of the editor, with everything that is not part of the picture
 uniform bool uVeil;     // Tints what a mask hides
 uniform bool uInverse;
+uniform bool uOnPage;
 uniform vec4 uView;
 uniform mat3 uInto;
 uniform float uSquare;  // Side of the squares behind what is see-through
@@ -298,7 +300,7 @@ void main() {
   vec3 c = oColor.rgb + oBoard * (1.0 - oColor.a);
   if (uVeil) {
     vec3 oFlat = uInto * vec3(oSpot, 1.0);
-    vec2 oIn = oFlat.xy / oFlat.z;
+    vec2 oIn = uOnPage ? oSpot : oFlat.xy / oFlat.z;
     float fMask = texture(uMask, oIn).r;
     bool bIn = all(greaterThanEqual(oIn, vec2(0.0))) && all(lessThanEqual(oIn, vec2(1.0)));
     if (bIn) c = mix(c, vec3(1.0, 0.31, 0.66), 0.55 * (uInverse ? fMask : 1.0 - fMask));
