@@ -6,6 +6,7 @@
 import base64
 import io
 import sys
+import time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
@@ -39,8 +40,15 @@ def saved_photo(oPage, sButton='Guardar JPG') -> tuple[bytes, str]:
     return Path(oWait.value.path()).read_bytes(), oWait.value.suggested_filename
 
 
-def touch(sType: str, *aPoints):
-    oHand.send('Input.dispatchTouchEvent', {'type': sType, 'touchPoints': [{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(aPoints)]})
+def touch(sType: str, *aPoints, fAt: float | None = None):
+    oHand.send('Input.dispatchTouchEvent', {'type': sType, 'timestamp': fAt or time.time(), 'touchPoints': [{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(aPoints)]})
+
+
+def tap(*aPoints):
+    """It lasts what a tap lasts, however slow the machine that plays it is."""
+    fNow = time.time()
+    touch('touchStart', *aPoints, fAt=fNow)
+    touch('touchEnd', fAt=fNow + 0.09)
 
 
 with sync_playwright() as p:
@@ -108,11 +116,9 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Listo').click()
     expect(oPage.locator('.list li').first).to_contain_text('con máscara')
     # A tap with two fingers takes back the last thing, and one with three does it again
-    touch('touchStart', (fX - 30, fY), (fX + 30, fY))
-    touch('touchEnd')
+    tap((fX - 30, fY), (fX + 30, fY))
     expect(oPage.locator('.list li').first).not_to_contain_text('con máscara')
-    touch('touchStart', (fX - 40, fY), (fX, fY), (fX + 40, fY))
-    touch('touchEnd')
+    tap((fX - 40, fY), (fX, fY), (fX + 40, fY))
     expect(oPage.locator('.list li').first).to_contain_text('con máscara')
 
     # What is locked does not move

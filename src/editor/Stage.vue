@@ -234,7 +234,7 @@ function up(oEvent: PointerEvent): void {
     return
   }
   if (!mFingers.size) {
-    if (!oTouch.moved && !bCancelled && oEvent.timeStamp - oTouch.time < 320) tap(oTouch.most, spotOf(oEvent), oEvent.timeStamp)
+    if (!oTouch.moved && !bCancelled && oEvent.timeStamp - oTouch.time < 400) tap(oTouch.most, spotOf(oEvent), oEvent.timeStamp)
     oGuides.value = {}
     oRamp.value = null
     oSession.settle()
