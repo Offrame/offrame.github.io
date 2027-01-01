@@ -26,9 +26,10 @@ export interface Point {
   /** Whether it is part of what is wanted or of what is not. */
   wanted: boolean
 }
-/** How much of each of the 256 × 256 squares is part of it, from 0 to 255. */
+/** How much of each point is part of it, from 0 to 255. */
 export interface Mask {
   points: Uint8Array<ArrayBuffer>
+  side: number
   /** Whether it is in this frame at all. */
   there: boolean
 }
@@ -36,15 +37,24 @@ export interface Mask {
 /** What can be asked for, with what goes in and what comes out. */
 export interface Skills {
   start: { in: { engine: Bytes; graphics: boolean }; out: { graphics: boolean; why: string } }
-  learnToHear: { in: { encoder: Bytes; decoder: Bytes; words: Bytes }; out: void }
-  /** A sound of one channel at 16 kHz. */
-  hear: { in: { sound: Float32Array<ArrayBuffer>; language: string | null }; out: Heard }
-  learnToFollow: { in: { see: Bytes; remember: Bytes; draw: Bytes; keep: Bytes }; out: void }
+  /** How much memory it has come to need, in bytes, without what the graphics chip has of its own. */
+  weigh: { in: null; out: number }
+  /** To hear, first it listens to all the sounds and then it writes them down: that way the two halves of the model are never in memory at once. */
+  learnToListen: { in: { encoder: Bytes }; out: void }
+  /** A sound of one channel at 16 kHz. What comes out is the number with which to ask for what it says. */
+  listen: { in: { sound: Float32Array<ArrayBuffer> }; out: number }
+  learnToWrite: { in: { decoder: Bytes; words: Bytes }; out: void }
+  write: { in: { which: number; language: string | null }; out: Heard }
+  learnToFollow: { in: { places: Bytes; see: Bytes; remember: Bytes; draw: Bytes; keep: Bytes }; out: void }
   /** The first frame, and what is pointed at in it. Without a picture, the points are for the one it already has. */
   point: { in: { picture: Picture | null; points: Point[] }; out: Mask }
-  follow: { in: { picture: Picture }; out: Mask }
+  /** That same frame again, in the size in which it is going to be followed: 512, 768 or 1024 points a side. */
+  begin: { in: { picture: Picture }; out: void }
+  follow: { in: { picture: Picture; measure: boolean }; out: Mask }
+  /** What each part has taken, of the frames that have been measured. */
+  followSpent: { in: null; out: Record<string, number> }
   learnToSharpen: { in: { sharpen: Bytes }; out: void }
-  sharpen: { in: { picture: Picture }; out: Picture }
+  sharpen: { in: { picture: Picture; times: 2 | 4 }; out: Picture }
 }
 export type Skill = keyof Skills
 export interface Asked {

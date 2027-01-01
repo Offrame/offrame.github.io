@@ -17,7 +17,7 @@ export interface Trial {
 export interface Book {
   trials: Trial[]
   /** What was being done: iOS closes a page that uses too much memory without a word. */
-  running?: { name: string; step: string }
+  running?: { name: string; step: string; facts?: Facts }
 }
 const KEY = 'offrame.lab.ai'
 type Shelf = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -30,7 +30,7 @@ export function readBook(oShelf: Shelf): Book {
     oBook = { trials: [] }
   }
   if (oBook.running) {
-    oBook.trials.push({ name: oBook.running.name, facts: { cierre: true, en: oBook.running.step } })
+    oBook.trials.push({ name: oBook.running.name, facts: { cierre: true, en: oBook.running.step, ...oBook.running.facts } })
     delete oBook.running
     keepBook(oShelf, oBook)
   }
@@ -48,14 +48,15 @@ export const book = reactive<Book>(typeof localStorage === 'undefined' ? { trial
 const keep = (): void => keepBook(localStorage, book)
 /** What is being done now, and how much of it. */
 export const now = ref<{ name: string; doing: string; done: number } | null>(null)
-export type Step = (sDoing: string, fDone?: number) => void
+/** What it says is being done. What has already been measured is kept too, in case the page does not live to tell it. */
+export type Step = (sDoing: string, fDone?: number, oFacts?: Facts) => void
 
 /** Does something and writes down how it went, whatever happens. Null if it could not. */
 export async function trial<T extends object>(sName: string, work: (step: Step) => Promise<{ facts: Facts } & T>): Promise<({ trial: Trial } & T) | null> {
   const oAwake = await navigator.wakeLock?.request('screen').catch(() => null)
-  const step: Step = (sDoing, fDone = 0) => {
-    if (book.running?.step !== sDoing) {
-      book.running = { name: sName, step: sDoing }
+  const step: Step = (sDoing, fDone = 0, oFacts) => {
+    if (book.running?.step !== sDoing || oFacts) {
+      book.running = { name: sName, step: sDoing, facts: { ...book.running?.facts, ...oFacts } }
       keep()
     }
     now.value = { name: sName, doing: sDoing, done: fDone }
@@ -73,7 +74,7 @@ export async function trial<T extends object>(sName: string, work: (step: Step) 
     const { facts: oFacts, ...oRest } = await work(step)
     return { trial: write(oFacts), ...(oRest as unknown as T) }
   } catch (oError) {
-    write({ error: oError instanceof Error ? oError.message : String(oError), en: book.running?.step ?? '' })
+    write({ error: oError instanceof Error ? oError.message : String(oError), en: book.running?.step ?? '', ...book.running?.facts })
     return null
   } finally {
     now.value = null

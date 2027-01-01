@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import FilePicker from '../components/FilePicker.vue'
 import { toLines } from '../ai/hearing'
-import { hearAll, putTogether, type Heard, type Talk } from '../lab/talking'
+import { EARS, hearAll, putTogether, type EarId, type Heard, type Talk } from '../lab/talking'
 import { now, sayTime, type Trial } from '../lab/trials'
 import Film from './Film.vue'
 import Rate from './Rate.vue'
@@ -15,10 +15,16 @@ const oMovie = shallowRef<{ movie: Blob; trial: Trial; spent: number; seconds: n
 const aTalks = computed(() => [oQuiet.value && { file: oQuiet.value, where: 'en silencio' }, oNoisy.value && { file: oNoisy.value, where: 'con ruido' }].filter((o): o is Talk => !!o))
 
 const clock = (fSeconds: number): string => `${Math.floor(fSeconds / 60)}:${String(Math.floor(fSeconds % 60)).padStart(2, '0')}`
-async function hear(): Promise<void> {
+const has = (sName: string): boolean => aHeard.value.some(({ ear: sEar }) => sEar === sName)
+/** One and then the other: if the precise one is too much for the device, what the fast one says has already been seen. */
+async function hear(sEar: EarId, sName: string): Promise<void> {
+  aHeard.value = aHeard.value.filter((oHeard) => oHeard.ear !== sName)
+  await hearAll(aTalks.value, sEar, (oHeard) => aHeard.value.push(oHeard))
+}
+function pick(bNoisy: boolean, oPicked: File): void {
+  ;(bNoisy ? oNoisy : oQuiet).value = oPicked
   aHeard.value = []
   oMovie.value = null
-  await hearAll(aTalks.value, (oHeard) => aHeard.value.push(oHeard))
 }
 async function join(): Promise<void> {
   oMovie.value = null
@@ -27,9 +33,9 @@ async function join(): Promise<void> {
 </script>
 
 <template>
-  <FilePicker name="Hablando en silencio" hint="Unos 20 segundos" accept="video/*" :file="oQuiet" @pick="oQuiet = $event" />
-  <FilePicker name="Hablando con ruido" hint="Unos 20 segundos" accept="video/*" :file="oNoisy" @pick="oNoisy = $event" />
-  <button type="button" class="go" :class="{ again: aHeard.length }" :disabled="!ready || !!now || !aTalks.length" @click="hear">Sacar los subtítulos</button>
+  <FilePicker name="Hablando en silencio" hint="Unos 20 segundos" accept="video/*" :file="oQuiet" @pick="pick(false, $event)" />
+  <FilePicker name="Hablando con ruido" hint="Unos 20 segundos" accept="video/*" :file="oNoisy" @pick="pick(true, $event)" />
+  <button v-for="{ id: sId, name: sName } in EARS" :key="sId" type="button" class="go" :class="{ again: has(sName) }" :disabled="!ready || !!now || !aTalks.length" @click="hear(sId, sName)">Subtítulos con el modelo {{ sName }}</button>
 
   <article v-for="oHeard in aHeard" :key="oHeard.where + oHeard.ear">
     <h3>{{ oHeard.where === 'en silencio' ? 'En silencio' : 'Con ruido' }}, modelo {{ oHeard.ear }}</h3>

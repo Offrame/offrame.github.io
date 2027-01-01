@@ -21,11 +21,16 @@ async function missing(aIds: ModelId[]): Promise<ModelFile[]> {
   const aKept = await Promise.all(aFiles.map((oFile) => oShelf.match(placeOf(oFile))))
   return aFiles.filter((_, i) => !aKept[i])
 }
-export const isHere = async (aIds: ModelId[]): Promise<boolean> => !(await missing(aIds)).length
+/** How many bytes there are still to bring. With a new version of the app, only what has changed. */
+export const stillToCome = async (aIds: ModelId[]): Promise<number> => (await missing(aIds)).reduce((iSum, { bytes: iBytes }) => iSum + iBytes, 0)
+export const isHere = async (aIds: ModelId[]): Promise<boolean> => !(await stillToCome(aIds))
 
 /** Brings what is missing, and keeps it only if it is exactly what is in the list. */
 export async function bring(aIds: ModelId[], onProgress: (fDone: number) => void): Promise<void> {
   const oShelf = await caches.open(MODEL_SHELF)
+  // The ones of another version are of no use to anyone
+  const aCurrent = new Set(filesOf(Object.keys(MODELS) as ModelId[]).map((oFile) => new URL(placeOf(oFile), location.href).href))
+  for (const oOld of await oShelf.keys()) if (!aCurrent.has(oOld.url)) await oShelf.delete(oOld)
   const aFiles = await missing(aIds)
   const iAll = aFiles.reduce((iSum, { bytes: iBytes }) => iSum + iBytes, 0)
   let iDone = 0
@@ -49,11 +54,11 @@ export async function bring(aIds: ModelId[], onProgress: (fDone: number) => void
     iDone += oFile.bytes
   }
 }
-/** Its files, in the order of the list, checked again as they come out. */
-export async function take(sId: ModelId): Promise<Bytes[]> {
+/** Its files, or some of them, in the order of the list and checked again as they come out. */
+export async function take(sId: ModelId, iFrom?: number, iTo?: number): Promise<Bytes[]> {
   const oShelf = await caches.open(MODEL_SHELF)
   const aOut: Bytes[] = []
-  for (const oFile of filesOf([sId])) {
+  for (const oFile of filesOf([sId]).slice(iFrom, iTo)) {
     const oKept = await oShelf.match(placeOf(oFile))
     if (!oKept) throw new Error('Faltan los modelos. Descárgalos antes.')
     const aData = new Uint8Array(await oKept.arrayBuffer())

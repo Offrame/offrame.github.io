@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { countWords, lineAt, toLines } from './hearing'
 import { choose, END, isStuck, ZERO } from '../box/words'
 import { fromHalf, toHalf } from '../box/half-numbers'
-import { picture } from '../box/sound'
+import { picture, piecesOf } from '../box/sound'
+import { trim } from '../../scripts/trim'
 
 const ODDS = 51865
 
@@ -44,6 +45,34 @@ describe('what Whisper may say', () => {
 describe('half numbers', () => {
   it('go and come back', () => {
     for (const f of [0, 1, -1, 0.5, 255 / 256, 1023.5, -1024, 0.1]) expect(fromHalf(toHalf(f))).toBeCloseTo(f, Math.abs(f) > 10 ? 0 : 3)
+  })
+})
+
+describe('a long sound', () => {
+  it('is cut where nobody is talking', () => {
+    const aSound = Float32Array.from({ length: 16000 * 70 }, (_, i) => Math.sin(i / 9) * 0.3)
+    // Two silences, of half a second: one at 27 s and another at 52 s
+    aSound.fill(0, 16000 * 27, 16000 * 27.5)
+    aSound.fill(0, 16000 * 52, 16000 * 52.5)
+    const aPieces = piecesOf(aSound)
+    expect(aPieces).toHaveLength(3)
+    expect(aPieces[0].to / 16000).toBeGreaterThan(27)
+    expect(aPieces[0].to / 16000).toBeLessThan(27.5)
+    expect(aPieces[1].to / 16000).toBeGreaterThan(52)
+    expect(aPieces[1].to / 16000).toBeLessThan(52.5)
+    for (let i = 1; i < aPieces.length; i++) expect(aPieces[i].from).toBe(aPieces[i - 1].to)
+    expect(aPieces.at(-1)!.to).toBe(aSound.length)
+  })
+  it('is left whole if it is short', () => expect(piecesOf(new Float32Array(16000 * 26))).toEqual([{ from: 0, to: 16000 * 26 }]))
+})
+
+describe('the results that nobody uses', () => {
+  const field = (id: number, aData: number[]): number[] => [id * 8 + 2, aData.length, ...aData]
+  const result = (sName: string): number[] => field(12, field(1, [...new TextEncoder().encode(sName)]))
+  it('are taken out of the model, and the rest stays as it was', () => {
+    const model = (aGraph: number[]): Uint8Array => Uint8Array.from([8, 7, ...field(2, [65, 66]), ...field(7, aGraph), ...field(8, [1])])
+    const aNode = field(1, [9, 9, 9])
+    expect(trim(model([...aNode, ...result('seen'), ...result('extra.0'), ...result('extra.1')]), 'extra')).toEqual(model([...aNode, ...result('seen')]))
   })
 })
 

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef } from 'vue'
+import { nextTick, onBeforeUnmount, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue'
 import FilePicker from '../components/FilePicker.vue'
 import type { Mask, Point } from '../box/talk'
-import { Follower, type Followed } from '../lab/following'
+import { Follower, PACES, type Followed } from '../lab/following'
 import { now, sayTime, trial } from '../lab/trials'
 import { sayError } from '../ui/notice'
 import Film from './Film.vue'
@@ -15,7 +15,7 @@ const aPoints = ref<Point[]>([])
 const oMask = shallowRef<Mask | null>(null)
 const bWanted = ref(true)
 const bLooking = ref(false)
-const oDone = shallowRef<Followed | null>(null)
+const aDone = shallowReactive<Followed[]>([])
 const oCanvas = useTemplateRef('stage')
 
 function drop(): void {
@@ -23,14 +23,16 @@ function drop(): void {
   oFollower.value = null
 }
 onBeforeUnmount(drop)
+// The other tests need the memory that this one has
+watch(now, (oNow) => oNow && !/^(Abrir|Seguir)/.test(oNow.name) && drop())
 async function pick(oPicked: File): Promise<void> {
   drop()
   oFile.value = oPicked
-  Object.assign(aPoints.value, { length: 0 })
-  oMask.value = null
-  oDone.value = null
 }
 async function open(): Promise<void> {
+  aPoints.value = []
+  oMask.value = null
+  aDone.length = 0
   const oOpened = await trial('Abrir EdgeTAM', async (step) => {
     const oOwn = await Follower.open(oFile.value!, step)
     return { facts: { motor: oOwn.engine, segundos: Number(oOwn.opened.toFixed(1)) }, follower: oOwn }
@@ -92,18 +94,24 @@ async function undo(): Promise<void> {
   aPoints.value.pop()
   await look()
 }
+/** One pace and then the other, without having to point at it again. */
 async function follow(): Promise<void> {
-  oDone.value = null
-  oDone.value = await oFollower.value!.follow(oMask.value!, aPoints.value.length)
-  // What comes next needs the memory that the model takes
-  if (oDone.value) drop()
+  const oDone = await oFollower.value!.follow(oMask.value!, aPoints.value.length, PACES[aDone.length])
+  if (oDone) aDone.push(oDone)
+}
+/** The same video, from the beginning. */
+function again(): void {
+  aDone.length = 0
+  aPoints.value = []
+  oMask.value = null
+  void nextTick(draw)
 }
 </script>
 
 <template>
   <FilePicker name="Vídeo con alguien o algo que se mueva" hint="Se usan los 10 primeros segundos" accept="video/*" :file="oFile" @pick="pick" />
-  <button v-if="!oFollower" type="button" class="go" :class="{ again: oDone }" :disabled="!ready || !!now || !oFile" @click="open">{{ oDone ? 'Probar con otra cosa del vídeo' : 'Elegir qué seguir' }}</button>
-  <template v-else>
+  <button v-if="!oFollower" type="button" class="go" :class="{ again: aDone.length }" :disabled="!ready || !!now || !oFile" @click="open">Elegir qué seguir</button>
+  <template v-else-if="!aDone.length">
     <p>{{ bLooking ? 'Mirando…' : oMask ? 'Si falta algo, tócalo también. Si sobra, pulsa «Quitar» y toca lo que sobra.' : 'Toca lo que quieras seguir.' }}</p>
     <canvas ref="stage" :class="{ busy: bLooking }" role="img" aria-label="Primer fotograma del vídeo. Tócalo para elegir qué seguir" @click="touch" />
     <div class="row" role="radiogroup" aria-label="Qué hace el siguiente toque">
@@ -111,20 +119,18 @@ async function follow(): Promise<void> {
       <button type="button" role="radio" :aria-checked="!bWanted" @click="bWanted = false">Quitar</button>
       <button type="button" class="push" :disabled="!aPoints.length || bLooking || !!now" @click="undo">Deshacer toque</button>
     </div>
-    <button type="button" class="go" :disabled="!oMask?.there || bLooking || !!now" @click="follow">Seguirlo</button>
+    <button type="button" class="go" :disabled="!oMask?.there || bLooking || !!now" @click="follow">Seguirlo, en rápido</button>
   </template>
-  <template v-if="oDone">
-    <article>
-      <h3>Sin el fondo</h3>
-      <p>Cada segundo de vídeo ha tardado {{ sayTime((oDone.perFrame * 30) / 1000) }}.</p>
-      <Film :movie="oDone.cut" name="recorte" />
-      <Rate :trial="oDone.trial" what="recorte" ask="¿Lo recorta bien de principio a fin?" />
-    </article>
-    <article>
-      <h3>La cámara lo sigue</h3>
-      <Film :movie="oDone.chase" name="seguimiento" />
-      <Rate :trial="oDone.trial" what="seguimiento" ask="¿Lo sigue con suavidad?" />
-    </article>
+  <article v-for="oDone in aDone" :key="oDone.name">
+    <h3>{{ oDone.name === 'rápido' ? 'Rápido' : 'Fino' }}: {{ sayTime((oDone.perFrame * 30) / 1000) }} por segundo de vídeo</h3>
+    <Film :movie="oDone.cut" :name="`recorte ${oDone.name}`" />
+    <Rate :trial="oDone.trial" what="recorte" ask="¿Lo recorta bien de principio a fin?" />
+    <Film :movie="oDone.chase" :name="`seguimiento ${oDone.name}`" />
+    <Rate :trial="oDone.trial" what="seguimiento" ask="¿Lo sigue con suavidad?" />
+  </article>
+  <template v-if="oFollower && aDone.length">
+    <button v-if="aDone.length < PACES.length" type="button" class="go" :disabled="!!now" @click="follow">Seguirlo otra vez, en fino</button>
+    <button type="button" class="go again" :disabled="!!now" @click="again">Elegir otra cosa de este vídeo</button>
   </template>
 </template>
 

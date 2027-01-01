@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* Artificial intelligence inside the device, before it is put in the editor: whether it is good enough, and how long it takes. */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { isHere, bring, forgetModels, weightOf } from '../ai/shelf'
+import { bring, forgetModels, stillToCome, weightOf } from '../ai/shelf'
 import { MODELS, type ModelId } from '../ai/models'
 import { canUseGraphics } from '../ai/room'
 import { readDevice } from '../lab/device'
@@ -16,8 +16,10 @@ import { say, sayError } from '../ui/notice'
 
 const emit = defineEmits<{ leave: [] }>()
 const ALL = Object.keys(MODELS) as ModelId[]
-const sWeight = `${Math.round(weightOf(ALL) / 1e6)} MB`
-const bReady = ref(false)
+const megas = (iBytes: number): string => `${Math.ceil(iBytes / 1e6)} MB`
+const iWhole = weightOf(ALL)
+const iToCome = ref(iWhole)
+const bReady = computed(() => !iToCome.value)
 const fBringing = ref<number | null>(null)
 const bOnline = ref(navigator.onLine)
 const oDevice = shallowRef<Facts>({})
@@ -29,7 +31,7 @@ const notice = (): void => void (bOnline.value = navigator.onLine)
 onMounted(async () => {
   addEventListener('online', notice)
   addEventListener('offline', notice)
-  bReady.value = await isHere(ALL).catch(() => false)
+  iToCome.value = await stillToCome(ALL).catch(() => iWhole)
   oDevice.value = { ...(await readDevice()), chipParaIA: canUseGraphics() }
 })
 onBeforeUnmount(() => {
@@ -44,9 +46,10 @@ async function get(): Promise<void> {
     // So that the device does not throw them away when it runs short of space
     await navigator.storage.persist?.()
     await bring(ALL, (fDone) => (fBringing.value = fDone))
-    bReady.value = true
+    iToCome.value = 0
   } catch (oError) {
     sayError(oError)
+    iToCome.value = await stillToCome(ALL).catch(() => iWhole)
   } finally {
     fBringing.value = null
     await oAwake?.release()
@@ -54,7 +57,7 @@ async function get(): Promise<void> {
 }
 async function forget(): Promise<void> {
   await forgetModels()
-  bReady.value = false
+  iToCome.value = iWhole
 }
 async function copy(): Promise<void> {
   try {
@@ -76,10 +79,10 @@ async function copy(): Promise<void> {
       <h2>1. Trae los modelos</h2>
       <template v-if="bReady">
         <p>Ya están en este dispositivo. {{ bOnline ? 'Ahora pon el modo avión: verás que todo funciona igual.' : 'Estás sin conexión: todo lo que hagas ahora pasa aquí dentro.' }}</p>
-        <button type="button" class="quiet" :disabled="!!now" @click="forget">Quitarlos y liberar {{ sWeight }}</button>
+        <button type="button" class="quiet" :disabled="!!now" @click="forget">Quitarlos y liberar {{ megas(iWhole) }}</button>
       </template>
       <template v-else>
-        <p>Vienen de la propia página de la app y se quedan en el dispositivo. Son {{ sWeight }}: mejor con wifi. Si uno no es exactamente el esperado, no entra.</p>
+        <p>Vienen de la propia página de la app y se quedan en el dispositivo. {{ iToCome < iWhole ? `Faltan ${megas(iToCome)}, lo que ha cambiado en esta versión` : `Son ${megas(iToCome)}` }}: mejor con wifi. Si uno no es exactamente el esperado, no entra.</p>
         <button type="button" class="go" :disabled="fBringing !== null" @click="get">{{ fBringing === null ? 'Descargar los modelos' : `Descargando, ${Math.floor(fBringing * 100)} %` }}</button>
       </template>
     </section>

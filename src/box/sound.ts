@@ -61,12 +61,38 @@ function makeEar(): { from: number; weights: Float64Array }[] {
 const EAR = makeEar()
 const FADE = Float64Array.from({ length: WINDOW }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / WINDOW))
 
-/** Thirty seconds from an instant. What is missing until then is silence. */
-export function picture(aSound: Float32Array, iStart: number): Float32Array<ArrayBuffer> {
-  const aPiece = new Float32Array(PER_SECOND * 30)
-  aPiece.set(aSound.subarray(iStart, iStart + aPiece.length))
+const LONGEST = PER_SECOND * 30
+/** Whisper listens to thirty seconds at a time. A longer sound is cut at the quietest moment that there is near the
+    end of each piece, so that no word is left in two halves. */
+export function piecesOf(aSound: Float32Array): { from: number; to: number }[] {
+  const aOut: { from: number; to: number }[] = []
+  const STEP = PER_SECOND / 10
+  let iFrom = 0
+  while (aSound.length - iFrom > LONGEST) {
+    let iBest = iFrom + LONGEST
+    let fQuietest = Infinity
+    for (let iAt = iFrom + PER_SECOND * 20; iAt + 2 * STEP <= iFrom + LONGEST; iAt += STEP) {
+      let fLoud = 0
+      for (let i = iAt; i < iAt + 2 * STEP; i++) fLoud += aSound[i] ** 2
+      // With the same silence, the later the better
+      if (fLoud <= fQuietest) {
+        fQuietest = fLoud
+        iBest = iAt + STEP
+      }
+    }
+    aOut.push({ from: iFrom, to: iBest })
+    iFrom = iBest
+  }
+  if (aSound.length > iFrom) aOut.push({ from: iFrom, to: aSound.length })
+  return aOut
+}
+
+/** Thirty seconds, from an instant to another. What is missing until then is silence. */
+export function picture(aSound: Float32Array, iStart: number, iEnd = iStart + LONGEST): Float32Array<ArrayBuffer> {
+  const aPiece = new Float32Array(LONGEST)
+  aPiece.set(aSound.subarray(iStart, Math.min(iEnd, iStart + LONGEST)))
   const aOut = new Float32Array(NOTES * COLUMNS).fill(-10)
-  const iHeard = Math.min(COLUMNS, Math.ceil((Math.min(aSound.length - iStart, aPiece.length) + WINDOW) / HOP))
+  const iHeard = Math.min(COLUMNS, Math.ceil((Math.min(aSound.length, iEnd) - iStart + WINDOW) / HOP))
   const aFrame = new Float64Array(WINDOW)
   const aPower = new Float64Array(WINDOW / 2 + 1)
   let fLoudest = -10

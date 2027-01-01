@@ -54,8 +54,10 @@ with sync_playwright() as p:
     expect(oPage.get_by_text('Estás sin conexión')).to_be_visible()
 
     oPage.get_by_label('Hablando en silencio').set_input_files(VOICE)
-    oPage.get_by_role('button', name='Sacar los subtítulos').click()
-    wait()
+    for sEar in ('rápido', 'preciso'):
+        oPage.get_by_role('button', name=f'Subtítulos con el modelo {sEar}').click()
+        wait()
+    assert oPage.locator('article', has_text='¿Es lo que dices?').count() == 2, 'One of them has taken the other away'
     sFine = ' '.join(oPage.locator('article', has_text='modelo preciso').locator('dd').all_inner_texts()).lower()
     assert 'probando el editor' in sFine, sFine
     print('It hears:', sFine)
@@ -76,16 +78,20 @@ with sync_playwright() as p:
     oView.click(position={'x': mBox['width'] * 105 / 480, 'y': mBox['height'] * 0.5})
     expect(oPage.get_by_text('Si falta algo')).to_be_visible(timeout=SLOW)
     shoot('elegir')
-    oPage.get_by_role('button', name='Seguirlo').click()
-    wait()
-    expect(oPage.get_by_text('La cámara lo sigue')).to_be_visible()
-    assert not [oFrame for oFrame in oPage.frames if oFrame != oPage.main_frame], 'The room is still open'
+    for sButton in ('Seguirlo, en rápido', 'Seguirlo otra vez, en fino'):
+        oPage.get_by_role('button', name=sButton).click()
+        wait()
+    expect(oPage.get_by_text('¿Lo recorta bien de principio a fin?')).to_have_count(2)
     print('It follows what it is told to')
 
     oPage.get_by_label('Vídeo con poca calidad').set_input_files(BALL)
     oPage.get_by_role('button', name='Mejorar unos fotogramas').click()
     wait()
+    assert not [oFrame for oFrame in oPage.frames if oFrame != oPage.main_frame], 'The room is still open'
     expect(oPage.get_by_text('Un vídeo de 20 segundos tardaría')).to_be_visible()
+    oPage.get_by_role('button', name='Probar con más detalle').click()
+    wait()
+    expect(oPage.get_by_text('Un vídeo de 20 segundos tardaría')).to_have_count(2)
     print('It sharpens')
     shoot('todo')
 
@@ -94,6 +100,9 @@ with sync_playwright() as p:
     for sNeeded in ('Conexiones a otros sitios: 0', 'texto: BIEN', 'perdido: 0', 'sinConexion: sí', 'Mejorar la resolución'):
         assert sNeeded in sReport, sNeeded
     assert 'error' not in sReport and 'cierre' not in sReport
+    # Before, the precise one needed almost two gigas, and the iPhone closed the page
+    aMegas = [int(s) for s in re.findall(r'memoriaMB: (\d+)', sReport)]
+    assert aMegas and max(aMegas) < 700, aMegas
     for sPrivate in ('voz', 'pelota', '.mp4', 'probando', 'editor', 'hola'):
         assert not re.search(rf'\b{re.escape(sPrivate)}\b', sReport.lower()), f'The report gives away: {sPrivate}'
     print('What is pasted in the chat does not give anything away')

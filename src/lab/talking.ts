@@ -25,42 +25,56 @@ export interface Heard {
   spent: number
 }
 
-/** The same ear for all the videos: it is only opened once, as it will be in the editor. */
-export async function hearAll(aTalks: Talk[], onHeard: (oHeard: Heard) => void): Promise<void> {
-  for (const { id: sEar, name: sName } of EARS) {
-    let oRoom: Room | null = null
-    let fOpen = 0
-    try {
-      for (const { file: oFile, where: sWhere } of aTalks) {
-        const oDone = await trial(`Whisper ${sName}, ${sWhere}`, async (step) => {
-          step('Sacando el sonido del vídeo')
-          const { seconds: fSeconds } = await readClip(oFile)
-          const fStart = performance.now()
-          const aSound = await soundOf(oFile, fSeconds)
-          const fSound = performance.now()
-          if (!oRoom) {
-            step('Abriendo el modelo')
-            oRoom = await Room.open('processor')
-            const [encoder, decoder, words] = await take(sEar)
-            await oRoom.ask('learnToHear', { encoder, decoder, words }, [encoder.buffer, decoder.buffer, words.buffer])
-            fOpen = performance.now() - fSound
-          }
-          step('Escuchando')
-          const fHear = performance.now()
-          const oHeard = await oRoom.ask('hear', { sound: aSound, language: null }, [aSound.buffer], (fDone) => step('Escuchando', fDone))
-          const fSpent = (performance.now() - fHear) / 1000
-          return {
-            facts: { duraSegundos: round(fSeconds), sacarSonidoSegundos: round((fSound - fStart) / 1000, 2), abrirModeloSegundos: round(fOpen / 1000, 2), escucharSegundos: round(fSpent, 2), porMinutoDeVideo: round((fSpent / fSeconds) * 60), idioma: oHeard.language, frases: oHeard.said.length, palabras: countWords(oHeard.said), vecesQueEscucha: oHeard.tries, atascado: oHeard.stuck },
-            said: oHeard.said,
-            seconds: fSeconds,
-            spent: fSpent,
-          }
-        })
-        if (oDone) onHeard({ trial: oDone.trial, where: sWhere, ear: sName, said: oDone.said, seconds: oDone.seconds, spent: oDone.spent })
+export type EarId = (typeof EARS)[number]['id']
+const megas = (iBytes: number): number => Math.round(iBytes / 1e6)
+
+/** First it listens to all the videos, and then it writes them down. */
+export async function hearAll(aTalks: Talk[], sEar: EarId, onHeard: (oHeard: Heard) => void): Promise<void> {
+  const sName = EARS.find(({ id }) => id === sEar)!.name
+  let oRoom: Room | null = null
+  try {
+    const oListened = await trial(`Whisper ${sName}, escuchar`, async (step) => {
+      step('Sacando el sonido del vídeo')
+      const aSounds = await Promise.all(aTalks.map(async ({ file: oFile }) => soundOf(oFile, (await readClip(oFile)).seconds)))
+      step('Abriendo la primera mitad del modelo')
+      const fOpen = performance.now()
+      oRoom = await Room.open('processor')
+      const [encoder] = await take(sEar, 0, 1)
+      await oRoom.ask('learnToListen', { encoder }, [encoder.buffer])
+      const fOpened = (performance.now() - fOpen) / 1000
+      const aSpent: number[] = []
+      const aSeconds = aSounds.map(({ length: iLong }) => iLong / 16000)
+      for (const [i, aSound] of aSounds.entries()) {
+        const fStart = performance.now()
+        step('Escuchando', i / aSounds.length, { abrirModeloSegundos: round(fOpened, 2) })
+        await oRoom.ask('listen', { sound: aSound }, [aSound.buffer], (fDone) => step('Escuchando', (i + fDone) / aSounds.length))
+        aSpent.push((performance.now() - fStart) / 1000)
       }
-    } finally {
-      ;(oRoom as Room | null)?.close()
+      return { facts: { abrirModeloSegundos: round(fOpened, 2), escucharSegundos: round(aSpent.reduce((fSum, fOne) => fSum + fOne, 0), 2), memoriaMB: megas(await oRoom.ask('weigh', null)) }, spent: aSpent, seconds: aSeconds }
+    })
+    if (!oListened) return
+    for (const [i, { where: sWhere }] of aTalks.entries()) {
+      const fSeconds = oListened.seconds[i]
+      const oDone = await trial(`Whisper ${sName}, ${sWhere}`, async (step) => {
+        if (!i) {
+          step('Abriendo la segunda mitad del modelo')
+          const [decoder, words] = await take(sEar, 1)
+          await oRoom!.ask('learnToWrite', { decoder, words }, [decoder.buffer, words.buffer])
+        }
+        step('Escribiendo')
+        const fStart = performance.now()
+        const oHeard = await oRoom!.ask('write', { which: i, language: null }, [], (fDone) => step('Escribiendo', fDone))
+        const fSpent = oListened.spent[i] + (performance.now() - fStart) / 1000
+        return {
+          facts: { duraSegundos: round(fSeconds), enTotalSegundos: round(fSpent, 2), porMinutoDeVideo: round((fSpent / fSeconds) * 60), idioma: oHeard.language, frases: oHeard.said.length, palabras: countWords(oHeard.said), vecesQueEscribe: oHeard.tries, atascado: oHeard.stuck, memoriaMB: megas(await oRoom!.ask('weigh', null)) },
+          said: oHeard.said,
+          spent: fSpent,
+        }
+      })
+      if (oDone) onHeard({ trial: oDone.trial, where: sWhere, ear: sName, said: oDone.said, seconds: fSeconds, spent: oDone.spent })
     }
+  } finally {
+    ;(oRoom as Room | null)?.close()
   }
 }
 

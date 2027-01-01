@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MODELS, PIECE, piecesOf, type ModelFile } from '../src/ai/models.ts'
+import { trim } from './trim.ts'
 
 const FOLDER = join(import.meta.dirname, '../public/ai')
 const markOf = (oData: Uint8Array): string => createHash('sha256').update(oData).digest('hex')
@@ -30,7 +31,9 @@ for (const sPackage of new Set(aMissing.map(({ from: oFrom }) => oFrom!.package)
   // Only what is wanted is taken out, and nothing of it is run
   execFileSync('tar', ['-xzf', sParcel, '-C', sWork, ...aWanted.map(({ from: oFrom }) => oFrom!.path)])
   for (const oFile of aWanted) {
-    const oData = readFileSync(join(sWork, oFile.from!.path))
+    const oWhole = readFileSync(join(sWork, oFile.from!.path))
+    if (oFile.without && markOf(oWhole) !== oFile.without.mark) throw new Error(`${oFile.name} does not come as it should: ${markOf(oWhole)}`)
+    const oData = oFile.without ? trim(oWhole, oFile.without.named) : oWhole
     if (oData.length !== oFile.bytes || markOf(oData) !== oFile.mark) throw new Error(`${oFile.name} is not the one in the list: ${oData.length} bytes, ${markOf(oData)}`)
     piecesOf(oFile).forEach((sName, i, aNames) => writeFileSync(join(FOLDER, sName), aNames.length === 1 ? oData : oData.subarray(i * PIECE, (i + 1) * PIECE)))
     console.log(`${oFile.name}: ${(oData.length / 1e6).toFixed(1)} MB`)

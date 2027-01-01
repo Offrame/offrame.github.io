@@ -2,12 +2,25 @@
 
 import { env } from '#engine'
 import { Eye } from './follow'
-import { Ear } from './hear'
+import { Ear, Scribe } from './hear'
 import { Lens } from './sharpen'
 import type { Answer, Asked, Skill, Skills } from './talk'
 
+/** The memory of the engine only grows: how large it is in the end is the most that it has needed. */
+const aMemories: WebAssembly.Memory[] = []
+const Memory = WebAssembly.Memory
+WebAssembly.Memory = new Proxy(Memory, {
+  construct: (oMake, aHow: [WebAssembly.MemoryDescriptor]) => {
+    const oMemory = new oMake(...aHow)
+    aMemories.push(oMemory)
+    return oMemory
+  },
+})
+
 let bGraphics = false
 let oEar: Ear | null = null
+let oScribe: Scribe | null = null
+const aListened: Awaited<ReturnType<Ear['listen']>>[] = []
 let oEye: Eye | null = null
 let oLens: Lens | null = null
 
@@ -23,19 +36,28 @@ const WORK: Work = {
     bGraphics = !!oChip?.features.has('shader-f16')
     return { graphics: bGraphics, why: !oChips ? 'aquí no hay WebGPU' : !oChip ? 'no deja usar el chip' : 'el chip no trabaja con medios números' }
   },
-  async learnToHear({ encoder: oEncoder, decoder: oDecoder, words: oWords }) {
-    oEar = await Ear.open(oEncoder, oDecoder, oWords)
+  weigh: async () => aMemories.reduce((iSum, { buffer: oBuffer }) => iSum + oBuffer.byteLength, 0),
+  async learnToListen({ encoder: oEncoder }) {
+    oEar = await Ear.open(oEncoder)
   },
-  hear: ({ sound: aSound, language: sLanguage }, onProgress) => oEar!.hear(aSound, sLanguage, onProgress),
+  listen: async ({ sound: aSound }, onProgress) => aListened.push(await oEar!.listen(aSound, onProgress)) - 1,
+  async learnToWrite({ decoder: oDecoder, words: oWords }) {
+    await oEar?.close()
+    oEar = null
+    oScribe = await Scribe.open(oDecoder, oWords)
+  },
+  write: ({ which: iWhich, language: sLanguage }, onProgress) => oScribe!.writeDown(aListened[iWhich], sLanguage, onProgress),
   async learnToFollow(mFiles) {
     oEye = await Eye.open(mFiles, bGraphics)
   },
   point: ({ picture: oPicture, points: aPoints }) => oEye!.point(oPicture, aPoints),
-  follow: ({ picture: oPicture }) => oEye!.follow(oPicture),
+  begin: ({ picture: oPicture }) => oEye!.begin(oPicture),
+  follow: ({ picture: oPicture, measure: bMeasure }) => oEye!.follow(oPicture, bMeasure),
+  followSpent: async () => oEye!.spent,
   async learnToSharpen({ sharpen: oFile }) {
     oLens = await Lens.open(oFile, bGraphics)
   },
-  sharpen: ({ picture: oPicture }) => oLens!.sharpen(oPicture),
+  sharpen: ({ picture: oPicture, times: iTimes }, onProgress) => oLens!.sharpen(oPicture, iTimes, onProgress),
 }
 
 /** Answers to what comes through that line, and to nothing else. */
