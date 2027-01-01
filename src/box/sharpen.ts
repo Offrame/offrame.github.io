@@ -74,7 +74,11 @@ export class Lens {
     this.oMaker?.context?.cleanup()
     // It splits the picture into pieces so as not to take up more memory than this. With half numbers, a whole one is some 150 MB
     const oRoomy = { tier: oChip.features.has('shader-f16') ? 3 : 2, isMobile: false }
-    this.oMaker = new WebSR({ tier: oRoomy as never, network_name: 'websr/gan-s', weights: this.mNumbers, gpu: oChip, outputFormat: 'rgba8unorm', outputResolution: { width: W, height: H } })
+    // It always wants a canvas, even to fill a texture. This one only hands over that same texture: a real one that is never
+    // seen takes up memory, and some browsers lose the chip with it
+    const oScreen = Object.assign(Object.create(GPUCanvasContext.prototype) as GPUCanvasContext, { configure: () => {}, getCurrentTexture: () => oMade })
+    const oCanvas = { width: W, height: H, getContext: () => oScreen } as unknown as OffscreenCanvas
+    this.oMaker = new WebSR({ canvas: oCanvas, tier: oRoomy as never, network_name: 'websr/gan-s', weights: this.mNumbers, gpu: oChip, outputFormat: 'rgba8unorm', outputResolution: { width: W, height: H } })
     return (this.oBench = {
       w,
       h,

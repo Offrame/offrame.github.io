@@ -24,7 +24,7 @@ SLOW = 400_000
 with sync_playwright() as p:
     # With a folder of its own, as a normal window: in a private one, the browser leaves room for the models or not by chance
     oFolder = TemporaryDirectory()
-    oContext = p.chromium.launch_persistent_context(oFolder.name, executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader'], viewport={'width': 430, 'height': 932}, has_touch=True)
+    oContext = p.chromium.launch_persistent_context(oFolder.name, executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'], viewport={'width': 430, 'height': 932}, has_touch=True)
     oPage = oContext.new_page()
     aWrong, aAsked = [], []
     oPage.on('pageerror', lambda oError: aWrong.append(str(oError)))
