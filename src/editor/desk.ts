@@ -1,9 +1,11 @@
 /* What is on the desk while editing: which tool is in hand and how it is set. It is not part of the project. */
 
-import { inject, provide, reactive, shallowRef, type InjectionKey, type ShallowRef } from 'vue'
+import { inject, provide, reactive, shallowRef, type InjectionKey, type Raw, type ShallowRef } from 'vue'
 import type { Cover } from '../engine/renderer'
 import { canGrow, shapeOf, type BrushId, type ShapeId } from '../ink/ink'
-import { hasCurve, PLAIN, type Curve, type Dial, type Recipe } from '../engine/recipe'
+import type { Cutting } from '../cut/cutting'
+import { DRESSES, type Dress } from '../sticker/sticker'
+import { hasCurve, PLAIN, type Box, type Curve, type Dial, type Recipe } from '../engine/recipe'
 import type { IconName } from '../ui/icons'
 import type { Crop } from '../project/crop'
 import type { AdjustLayer, Doc, DrawLayer, Layer } from '../project/model'
@@ -27,7 +29,7 @@ export const TOOLS: Tool[] = [
   { id: 'draw', name: 'Dibujar', icon: 'draw' },
   { id: 'erase', name: 'Borrador', icon: 'erase', later: 'Borrar lo que sobra copiando lo que hay alrededor, y un tampón de clonar.' },
   { id: 'crop', name: 'Recortar', icon: 'crop' },
-  { id: 'stickers', name: 'Stickers', icon: 'sticker', later: 'Recortar algo de una foto y colocarlo encima como una capa.' },
+  { id: 'stickers', name: 'Stickers', icon: 'sticker' },
   { id: 'face', name: 'Retoque', icon: 'face', later: 'Retoque facial. Necesita IA dentro del móvil y está por decidir.' },
   { id: 'layers', name: 'Capas', icon: 'layers' },
 ]
@@ -88,6 +90,16 @@ export interface InkDesk {
   fresh: boolean
 }
 
+export interface Trimmed {
+  name: string
+  picture: string
+  cut: string
+  part: Box
+  /** Width of the whole photo divided by its height. */
+  whole: number
+  thumb: string
+}
+
 export type LayerView = 'list' | 'blend' | 'place' | 'mask'
 export interface Desk {
   tool: ToolId
@@ -105,6 +117,12 @@ export interface Desk {
   /** Opens the keyboard on the chosen text. Whoever has the place to write gives it. */
   write: ((bAll?: boolean) => void) | null
   ink: InkDesk
+  /** What is being cut out of a photo, while it is. */
+  cut: Raw<Cutting> | null
+  /** What has been cut out since the project was opened, to put it again. It goes away when the project is closed. */
+  tray: Trimmed[]
+  /** What the next sticker will have around it. */
+  dress: Dress
   /** Waiting for a colour to be taken from the photo. */
   picking: ((sColour: string) => void) | null
   adjustView: 'dials' | 'bands' | 'curve'
@@ -122,7 +140,7 @@ const DESK: InjectionKey<Desk> = Symbol('desk')
 const PREVIEW: InjectionKey<ShallowRef<Preview | null>> = Symbol('preview')
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: 'adjust', open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: 'adjust', open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -135,7 +153,7 @@ export const usePreview = (): ShallowRef<Preview | null> => inject(PREVIEW)!
 
 const hasLayers = (oDesk: Desk): boolean => oDesk.wide || oDesk.tool === 'layers'
 const hasText = (oDesk: Desk, oLayer?: Layer): boolean => oDesk.tool === 'text' && oLayer?.kind === 'text'
-const isFree = (oDesk: Desk): boolean => oDesk.open && !oDesk.apart && !oDesk.crop && !oDesk.picking
+const isFree = (oDesk: Desk): boolean => oDesk.open && !oDesk.apart && !oDesk.crop && !oDesk.cut && !oDesk.picking
 /** One finger draws. */
 export const isDrawing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'draw'
 /** A layer can be moved while the layers, or its text, are in hand, and not while what hides it is being painted. While
@@ -143,9 +161,10 @@ export const isDrawing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool =
 export function canMove(oDesk: Desk, oLayer?: Layer): boolean {
   if (!isFree(oDesk)) return false
   if (oDesk.tool === 'draw') return oDesk.ink.view === 'shape' && !!shapeOf(oLayer)
+  if (oDesk.tool === 'stickers' && oLayer?.kind === 'sticker') return true
   return hasText(oDesk, oLayer) ? oDesk.textView !== 'behind' : hasLayers(oDesk) && oDesk.layerView !== 'mask'
 }
-export const isMasking = (oDesk: Desk, oLayer?: Layer): boolean => isFree(oDesk) && oDesk.tool !== 'draw' && (hasText(oDesk, oLayer) ? oDesk.textView === 'behind' : hasLayers(oDesk) && oDesk.layerView === 'mask')
+export const isMasking = (oDesk: Desk, oLayer?: Layer): boolean => isFree(oDesk) && oDesk.tool !== 'draw' && oDesk.tool !== 'stickers' && (hasText(oDesk, oLayer) ? oDesk.textView === 'behind' : hasLayers(oDesk) && oDesk.layerView === 'mask')
 export const isCropping = (oDesk: Desk): boolean => !!oDesk.crop
 
 /** The drawing that goes on growing: the one in hand or, if it is another thing, the one that is on top of everything.

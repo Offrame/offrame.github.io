@@ -43,12 +43,17 @@ const oFramed = computed<Placed | null>(() => {
 const corners = (oLayer: Placed): Spot[] => cornersOf(oLayer, fAspect.value).map((oSpot) => toStage(oCamera.value, oSession.doc.value, oSpot))
 const aCorners = computed(() => (oFramed.value ? corners(oFramed.value) : []))
 /** A text has the most common things next to it. */
-const bActs = computed(() => oDesk.tool === 'text' && oFramed.value?.kind === 'text')
+const bActs = computed(() => (oDesk.tool === 'text' && oFramed.value?.kind === 'text') || (oDesk.tool === 'stickers' && oFramed.value?.kind === 'sticker'))
 const oLockSpot = computed(() => {
   if (!aCorners.value.length) return null
-  const fTop = Math.min(...aCorners.value.map((oCorner) => oCorner.y))
-  const fRight = Math.max(...aCorners.value.map((oCorner) => oCorner.x))
-  return { left: `${Math.max(8, Math.min(oStage.value.w - (bActs.value ? 192 : 128), fRight - (bActs.value ? 184 : 120)))}px`, top: `${Math.max(8, Math.min(oStage.value.h - 48, fTop - 56))}px` }
+  const aX = aCorners.value.map((oCorner) => oCorner.x)
+  const aY = aCorners.value.map((oCorner) => oCorner.y)
+  const iWide = bActs.value ? (oFramed.value?.kind === 'text' ? 184 : 138) : 120
+  const fAbove = Math.min(...aY) - 56
+  const fBelow = Math.max(...aY) + 12
+  // Above it and, if there is no room, under it: on top of it only when it fills everything
+  const fTop = fAbove >= 8 ? fAbove : fBelow + 48 <= oStage.value.h ? fBelow : 8
+  return { left: `${Math.max(8, Math.min(oStage.value.w - iWide - 8, Math.max(...aX) - iWide))}px`, top: `${Math.min(oStage.value.h - 48, fTop)}px` }
 })
 /** Width of the chosen layer on the screen, which is what the brush is measured against. */
 const fLayerWide = computed(() => (layer.value?.kind === 'photo' ? layer.value.place.w : 1) * oSession.doc.value.w * oCamera.value.zoom)
@@ -472,7 +477,7 @@ function tap(iFingers: number, oSpot: Spot, fTime: number): void {
     oSession.selected.value = (oShape ?? aLayers[0]).id
     return
   }
-  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !oLayer.hidden && (!oLayer.locked || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && (oLayer.kind !== 'draw' || oDesk.wide || oDesk.tool === 'layers') && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
+  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !oLayer.hidden && (!oLayer.locked || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && (oDesk.tool !== 'stickers' || oDesk.wide || oLayer.kind === 'sticker') && (oLayer.kind !== 'draw' || oDesk.wide || oDesk.tool === 'layers') && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
   // Two touches on a text, or one on the one that is already in hand, are for writing it
   if (oHit?.kind === 'text' && (bTwice || (oDesk.open && oDesk.tool === 'text' && oHit.id === oSession.selected.value))) {
     bAsksWrite = true
@@ -560,20 +565,21 @@ watch([() => original, bMask, () => oDesk.brush.veil, () => oSession.selected.va
 watch(() => [oDesk.brush.size, oDesk.brush.soft, ...Object.values(oDesk.ink.sizes)], () => fTip.value && Object.assign(oTip, { x: oStage.value.w / 2, y: oStage.value.h / 2, seen: true }))
 watch([bMask, () => oDesk.ink.view, bDraw], () => (oTip.seen = false))
 
+const sWhat = computed(() => (oFramed.value?.kind === 'sticker' ? 'sticker' : 'texto'))
 function copyText(): void {
   const oLayer = oFramed.value
   if (!oLayer) return
   const oDoc = oSession.doc.value
   const oCopy = copyOf(oLayer)
-  oSession.edit(addLayer(oDoc, { ...oCopy, name: freeName(oDoc, oCopy.name) }, oLayer.id), 'Duplicar el texto')
+  oSession.edit(addLayer(oDoc, { ...oCopy, name: freeName(oDoc, oCopy.name) }, oLayer.id), `Duplicar el ${sWhat.value}`)
   oSession.selected.value = oCopy.id
 }
 function dropText(): void {
   const oLayer = oFramed.value
   if (!oLayer) return
-  oSession.edit(removeLayer(oSession.doc.value, oLayer.id), 'Borrar el texto')
+  oSession.edit(removeLayer(oSession.doc.value, oLayer.id), `Borrar el ${sWhat.value}`)
   oSession.selected.value = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
-  say('Texto borrado. Se recupera al deshacer')
+  say(`${oLayer.name}: borrado. Se recupera al deshacer`)
 }
 const toggleLock = (): void => {
   const oLayer = oFramed.value
@@ -604,10 +610,10 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
           <span v-for="oSide in aSides" :key="oSide.side" class="side" aria-hidden="true" :data-side="oSide.side" :style="{ transform: `translate(${oSide.x}px, ${oSide.y}px) rotate(${oFramed.place.turn}rad)` }" />
         </template>
         <div v-if="bActs" class="acts" :style="oLockSpot!" @pointerdown.stop>
-          <button type="button" aria-label="Escribir" @click.stop="oDesk.write?.()"><Icon name="write" :size="19" /></button>
-          <button type="button" aria-label="Duplicar el texto" @click.stop="copyText"><Icon name="copy" :size="19" /></button>
-          <button type="button" aria-label="Borrar el texto" :disabled="oFramed.locked" @click.stop="dropText"><Icon name="bin" :size="19" /></button>
-          <button type="button" :aria-label="oFramed.locked ? 'Desbloquear el texto' : 'Bloquear el texto'" :aria-pressed="oFramed.locked" @click.stop="toggleLock"><Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="19" /></button>
+          <button v-if="oFramed.kind === 'text'" type="button" aria-label="Escribir" @click.stop="oDesk.write?.()"><Icon name="write" :size="19" /></button>
+          <button type="button" :aria-label="`Duplicar el ${sWhat}`" @click.stop="copyText"><Icon name="copy" :size="19" /></button>
+          <button type="button" :aria-label="`Borrar el ${sWhat}`" :disabled="oFramed.locked" @click.stop="dropText"><Icon name="bin" :size="19" /></button>
+          <button type="button" :aria-label="`${oFramed.locked ? 'Desbloquear' : 'Bloquear'} el ${sWhat}`" :aria-pressed="oFramed.locked" @click.stop="toggleLock"><Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="19" /></button>
         </div>
         <button v-else type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
           <Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="17" />{{ oFramed.locked ? 'Bloqueada' : 'Bloquear' }}

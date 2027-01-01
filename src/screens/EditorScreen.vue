@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, markRaw, onMounted, ref, useTemplateRef, watch } from 'vue'
 import AdjustPanel from '../editor/AdjustPanel.vue'
 import CropPanel from '../editor/CropPanel.vue'
 import CropStage from '../editor/CropStage.vue'
 import CurveBox from '../editor/CurveBox.vue'
+import CutPanel from '../editor/CutPanel.vue'
+import CutStage from '../editor/CutStage.vue'
 import DrawPanel from '../editor/DrawPanel.vue'
 import { canMove, setDesk, TOOLS, type ToolId } from '../editor/desk'
 import ExportSheet from '../editor/ExportSheet.vue'
@@ -11,12 +13,15 @@ import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
 import LayerStack from '../editor/LayerStack.vue'
 import Stage from '../editor/Stage.vue'
+import StickerPanel from '../editor/StickerPanel.vue'
 import TextPanel from '../editor/TextPanel.vue'
 import Writer from '../editor/Writer.vue'
 import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
-import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, newId, photoLayer, placeInside, removeLayer, takesLight } from '../project/model'
-import { takePhoto } from '../project/photos'
+import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, isWide, newId, photoLayer, placeInside, removeLayer, takesLight } from '../project/model'
+import { openPhoto, takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
+import { Cutting } from '../cut/cutting'
+import { newSticker } from '../sticker/sticker'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import { say, sayError } from '../ui/notice'
@@ -37,6 +42,7 @@ function choose(sTool: ToolId): void {
   const bSame = oDesk.open && oDesk.tool === sTool
   // Going to something else says yes to the crop: it can be undone, and losing it could not
   if (oDesk.crop) endCrop(true)
+  if (oDesk.cut) void endCut(true)
   // Touching the one that is open closes it, and only the photo is left
   if (bSame) {
     oDesk.open = oDesk.apart = false
@@ -85,6 +91,53 @@ function endCrop(bApply: boolean): void {
   if (bApply && oCrop && !isSameCrop(oDoc, oCrop)) oSession.edit(cropDoc(oDoc, oCrop), 'Recortar')
   void nextTick(() => oStage.value?.fit(false))
 }
+// ---- Stickers ----------------------------------------------------------------------------------
+
+/** Cuts from the photo in hand or, if it is given, from another one that is added to the project for it. */
+async function startCut(oFile: File | null): Promise<void> {
+  try {
+    const aLayers = oSession.doc.value.layers
+    const oSource = aLayers.find((oLayer) => oLayer.id === sGround && oLayer.kind === 'photo') ?? aLayers.find((oLayer) => oLayer.kind === 'photo')
+    let sPicture = oSource?.kind === 'photo' ? oSource.picture : ''
+    if (oFile) {
+      const oPicture = await takePhoto(oFile, newId(), oSession.id)
+      oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
+      sPicture = oPicture.id
+    }
+    if (!sPicture) return
+    const oBitmap = await openPhoto(sPicture)
+    oDesk.cut = markRaw(new Cutting(oBitmap, sPicture, oFile ? undefined : oSource?.id, isWide(oSession.doc.value)))
+    oBitmap.close()
+  } catch (oError) {
+    sayError(oError)
+  }
+}
+async function endCut(bApply: boolean): Promise<void> {
+  const oCut = oDesk.cut
+  if (!oCut) return
+  const oTaken = bApply ? oCut.result() : null
+  const fWhole = oCut.photo.width / oCut.photo.height
+  const { picture: sPicture, source: sSource } = oCut
+  oDesk.cut = null
+  oCut.dispose()
+  if (!oTaken) return
+  try {
+    const oBlob = await new Promise<Blob | null>((fnDone) => oTaken.sheet.toBlob(fnDone, 'image/png'))
+    if (!oBlob) throw new Error('No hay memoria para guardar el recorte.')
+    const oKept = await takePhoto(new File([oBlob], 'recorte.png', { type: 'image/png' }), newId(), oSession.id)
+    oKept.kept.catch(() => say('No se ha podido guardar el recorte. ¿Queda sitio en el dispositivo?', true))
+    const oDoc = oSession.doc.value
+    const oFrom = oDoc.layers.find((oLayer) => oLayer.id === sSource)
+    const oOwn = { picture: sPicture, cut: oKept.id, part: oTaken.part, whole: fWhole }
+    const oNew = newSticker(freeName(oDoc, 'Sticker'), oOwn, oDesk.dress, oDoc, oFrom?.kind === 'photo' ? oFrom : undefined)
+    oSession.edit(addLayer(oDoc, oNew), 'Recortar un sticker')
+    oSession.selected.value = oNew.id
+    oDesk.tray = [{ ...oOwn, name: oNew.name, thumb: (await oPreview.value?.stickerThumb(oNew)) ?? '' }, ...oDesk.tray]
+  } catch (oError) {
+    sayError(oError)
+  }
+}
+
 function openExport(): void {
   if (oDesk.crop) endCrop(true)
   bExport.value = true
@@ -113,11 +166,17 @@ function dropFiles(oEvent: DragEvent): void {
   if (aFiles.length) void addPhotos(aFiles)
 }
 
-const undo = (): void => void (oSession.undo() ?? say('No hay nada que deshacer'))
-const redo = (): void => void (oSession.redo() ?? say('No hay nada que rehacer'))
+const undo = (): void => (oDesk.cut ? oDesk.cut.step(-1) : void (oSession.undo() ?? say('No hay nada que deshacer')))
+const redo = (): void => (oDesk.cut ? oDesk.cut.step(1) : void (oSession.redo() ?? say('No hay nada que rehacer')))
+/** While something is being cut out, the way back is the one of the cut. */
+const canUndo = computed(() => (oDesk.cut ? oDesk.cut.canUndo.value && !oDesk.cut.busy.value : oSession.canUndo.value && !oDesk.crop))
+const canRedo = computed(() => (oDesk.cut ? oDesk.cut.canRedo.value && !oDesk.cut.busy.value : oSession.canRedo.value && !oDesk.crop))
 async function leave(): Promise<void> {
   if (oDesk.crop) endCrop(true)
+  await endCut(true)
   await oSession.flush()
+  // What was cut out and not put anywhere goes away with the tray
+  void oSession.sweep().catch(() => {})
   emit('leave')
 }
 
@@ -137,6 +196,7 @@ function key(oEvent: KeyboardEvent): void {
     return
   }
   if (oDesk.picking && sKey === 'escape') return run(() => (oDesk.picking = null))
+  if (oDesk.cut && (sKey === 'enter' || sKey === 'escape')) return run(() => void endCut(sKey === 'enter'))
   if (bCommand && sKey === 'z') return run(oEvent.shiftKey ? redo : undo)
   if (bCommand && sKey === 'y') return run(redo)
   if (bCommand && sKey === 'e') return run(openExport)
@@ -185,6 +245,7 @@ onMounted(() => {
   oSession.snap = () => (oPreview.value && !oPreview.value.loading ? oPreview.value.snap(420).toDataURL('image/jpeg', 0.75) : '')
 })
 onBeforeUnmount(() => {
+  oDesk.cut?.dispose()
   oSession.snap = null
   oWide.removeEventListener('change', measure)
   removeEventListener('keydown', key)
@@ -201,8 +262,8 @@ onBeforeUnmount(() => {
     <header>
       <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
       <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
-      <IconButton icon="undo" label="Deshacer" :disabled="!oSession.canUndo.value || !!oDesk.crop" @click="undo" />
-      <IconButton icon="redo" label="Rehacer" :disabled="!oSession.canRedo.value || !!oDesk.crop" @click="redo" />
+      <IconButton icon="undo" label="Deshacer" :disabled="!canUndo" @click="undo" />
+      <IconButton icon="redo" label="Rehacer" :disabled="!canRedo" @click="redo" />
       <IconButton icon="compare" label="Mantén pulsado para ver el original" :on="bOriginal" @pointerdown="bOriginal = true" @pointerup="bOriginal = false" @pointerleave="bOriginal = false" @pointercancel="bOriginal = false" @contextmenu.prevent />
       <button type="button" class="export" @click="openExport">Exportar</button>
     </header>
@@ -211,6 +272,7 @@ onBeforeUnmount(() => {
 
     <Stage :key="iLife" ref="stage" :original="bOriginal" @lost="iLife++">
       <CropStage v-if="oDesk.crop && oPreview" />
+      <CutStage v-else-if="oDesk.cut" />
       <LayerStack v-else-if="oDesk.apart && oPreview" />
       <CurveBox v-else-if="oDesk.open && oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
       <p v-if="bOriginal" class="flag">Original</p>
@@ -221,15 +283,17 @@ onBeforeUnmount(() => {
 
     <div v-show="oDesk.open && (!oDesk.writing || oDesk.wide)" class="panel">
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
+      <CutPanel v-else-if="oDesk.cut" @done="endCut" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
       <TextPanel v-else-if="oDesk.tool === 'text'" />
       <DrawPanel v-else-if="oDesk.tool === 'draw'" />
+      <StickerPanel v-else-if="oDesk.tool === 'stickers'" @cut="startCut" @photos="addPhotos" />
       <AdjustPanel v-else-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
       <section v-else-if="oTool.later" class="later" :aria-label="oTool.name">
         <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>
         <p>{{ oTool.later }}</p>
       </section>
-      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop" @photos="addPhotos" />
+      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop && !oDesk.cut" @photos="addPhotos" />
     </div>
 
     <nav v-show="!oDesk.writing || oDesk.wide" aria-label="Herramientas">

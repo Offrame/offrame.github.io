@@ -28,19 +28,23 @@ const sNaming = ref('')
 /** What is particular about a layer. When there is nothing, what kind it is. */
 function detail(oOne: Layer): string {
   const sKind = oOne.kind === 'adjust' && oOne.cover ? 'Censura' : KIND_TEXT[oOne.kind]
-  const aWords = [oOne.blend !== 'normal' && BLEND_TEXT[oOne.blend], oOne.opacity < 100 && `${oOne.opacity} %`, oOne.filter && (oOne.filter.own?.name ?? filterById(oOne.filter.id)?.name), oOne.mask && !(oOne.kind === 'adjust' && oOne.cover) && 'con máscara', oOne.kind === 'photo' && !isPlain(oOne.recipe) && 'ajustada'].filter(Boolean)
+  const aWords = [oOne.blend !== 'normal' && BLEND_TEXT[oOne.blend], oOne.opacity < 100 && `${oOne.opacity} %`, oOne.filter && (oOne.filter.own?.name ?? filterById(oOne.filter.id)?.name), oOne.mask && !(oOne.kind === 'adjust' && oOne.cover) && 'con máscara', (oOne.kind === 'photo' || oOne.kind === 'sticker') && !isPlain(oOne.recipe) && 'ajustada'].filter(Boolean)
   return aWords.length ? aWords.join(', ') : oOne.name.startsWith(sKind) ? '' : sKind
 }
 const change = (oOne: Layer, oChange: Parameters<typeof changeLayer>[2], sLabel: string, sJoin = ''): void => oSession.edit(changeLayer(doc.value, oOne.id, oChange), sLabel, sJoin && `${sJoin} ${oOne.id}`)
 
 // Small pictures of each photo, made once
 watch(
-  () => doc.value.layers.map((oOne) => (oOne.kind === 'photo' ? oOne.picture : '')).join(),
+  () => doc.value.layers.map((oOne) => (oOne.kind === 'photo' ? oOne.picture : oOne.kind === 'sticker' ? oOne.cut : '')).join(),
   () => {
-    for (const oOne of doc.value.layers) if (oOne.kind === 'photo') void picture(oOne.picture)
+    for (const oOne of doc.value.layers) {
+      if (oOne.kind === 'photo') void picture(oOne.picture)
+      else if (oOne.kind === 'sticker' && !mThumbs[oOne.cut]) void oPreview.value?.stickerThumb(oOne).then((sThumb) => (mThumbs[oOne.cut] = sThumb), () => {})
+    }
   },
   { immediate: true },
 )
+const thumbOf = (oOne: Layer): string | undefined => mThumbs[oOne.kind === 'photo' ? oOne.picture : oOne.kind === 'sticker' ? oOne.cut : '']
 async function picture(sPicture: string): Promise<void> {
   if (mThumbs[sPicture]) return
   const sThumb = await oPreview.value?.thumbOf(sPicture)
@@ -149,7 +153,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
           <IconButton :icon="oOne.hidden ? 'eyeOff' : 'eye'" :size="20" :label="`${oOne.hidden ? 'Mostrar' : 'Ocultar'} ${oOne.name}`" @click="change(oOne, { hidden: !oOne.hidden }, oOne.hidden ? 'Mostrar la capa' : 'Ocultar la capa')" />
           <input v-if="sNaming === oOne.id" type="text" class="name" aria-label="Nombre de la capa" maxlength="40" :value="oOne.name" @vue:mounted="({ el }: any) => (el.focus(), el.select())" @keydown.enter="($event.target as HTMLInputElement).blur()" @keydown.esc.stop="sNaming = ''" @blur="rename(oOne, $event)" />
           <button v-else type="button" class="pick" :aria-pressed="oOne.id === oLayer?.id" @click="oSession.selected.value = oOne.id" @dblclick="sNaming = oOne.id">
-            <span class="thumb" :style="oOne.kind === 'photo' && mThumbs[oOne.picture] ? { backgroundImage: `url(${mThumbs[oOne.picture]})` } : undefined"><Icon v-if="oOne.kind !== 'photo'" :name="oOne.kind === 'adjust' && oOne.cover ? 'cover' : oOne.kind" :size="18" /></span>
+            <span class="thumb" :class="{ whole: oOne.kind === 'sticker' }" :style="thumbOf(oOne) ? { backgroundImage: `url(${thumbOf(oOne)})` } : undefined"><Icon v-if="oOne.kind !== 'photo' && oOne.kind !== 'sticker'" :name="oOne.kind === 'adjust' && oOne.cover ? 'cover' : oOne.kind" :size="18" /></span>
             <span class="words"><b>{{ oOne.name }}</b><span v-if="detail(oOne)">{{ detail(oOne) }}</span></span>
           </button>
           <IconButton :class="{ shut: oOne.locked }" :icon="oOne.locked ? 'locked' : 'unlocked'" :size="19" :label="`${oOne.locked ? 'Desbloquear' : 'Bloquear'} ${oOne.name}`" @click="change(oOne, { locked: !oOne.locked }, oOne.locked ? 'Desbloquear la capa' : 'Bloquear la capa')" />
@@ -164,6 +168,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
         </div>
         <div class="strip acts">
           <button v-if="oLayer.kind === 'text'" type="button" @click="editText()">Editar</button>
+          <button v-else-if="oLayer.kind === 'sticker'" type="button" @click="(oDesk.tool = 'stickers'), (oDesk.open = true)">Editar</button>
           <button v-else-if="!takesLight(oLayer)" type="button" @click="editInk(oLayer)">Editar</button>
           <button type="button" @click="oLayer.kind === 'text' ? editText(true) : (oDesk.layerView = 'mask')">{{ oLayer.kind === 'text' ? 'Detrás' : 'Máscara' }}</button>
           <button type="button" @click="oDesk.layerView = 'blend'">Mezcla</button>
@@ -239,6 +244,7 @@ li.held { outline: 2px solid var(--accent); outline-offset: -2px; }
 li.dim .pick { opacity: 0.55; }
 .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; text-align: left; }
 .thumb { flex: none; display: grid; place-items: center; width: 36px; height: 36px; background: #4a4a4a center / cover; color: #fff; }
+.thumb.whole { background-size: contain; background-repeat: no-repeat; }
 .words { min-width: 0; display: grid; line-height: 1.2; }
 .words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .words b { font-weight: 600; }

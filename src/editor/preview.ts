@@ -7,11 +7,12 @@ import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { Renderer, type Around, type Drawn } from '../engine/renderer'
 import { scanOf, SILENT } from '../engine/tone'
-import { aspectOf, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type Layer, type Mask, type DrawLayer, type Stroke, type TextLayer } from '../project/model'
+import { aspectOf, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type Layer, type Mask, type DrawLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { openPhoto } from '../project/photos'
 import type { Ink } from '../ink/ink'
 import { sizeFor } from '../engine/sheets'
 import { paintMark } from '../ink/paint'
+import { paintSticker, type Dress } from '../sticker/sticker'
 import { areReady, openFonts } from '../text/fonts'
 import { paintText } from '../text/paint'
 import type { TextBody } from '../text/style'
@@ -94,6 +95,19 @@ export interface LiveInk {
   opacity: number
   blend: Layer['blend']
 }
+/** A sticker that is already painted, and what is needed to paint it again: the piece of photo that it takes up, and its shape. */
+interface StickerCopy {
+  cut: string
+  dress: Dress
+  texture: WebGLTexture
+  around: Around
+  wide: number
+}
+interface Piece {
+  photo: HTMLCanvasElement
+  cut: HTMLCanvasElement
+  thumb: string
+}
 const TEXT_SIDE = 4096
 const FILL_SIDE = 1600
 
@@ -116,6 +130,8 @@ export class Preview {
   private mFillings = new Map<string, HTMLCanvasElement | null>()
   private oPainted = document.createElement('canvas')
   private mInks = new Map<string, InkCopy>()
+  private mStickers = new Map<string, StickerCopy>()
+  private mPieces = new Map<string, Promise<Piece> | Piece>()
   private oLive: LiveInk | null = null
   private oLiveSheet = document.createElement('canvas')
   private oLiveTexture: WebGLTexture | undefined
@@ -153,6 +169,12 @@ export class Preview {
       if (oDoc.layers.some(({ id: sId }) => sId === sLayer)) continue
       this.oRenderer.forget(oInk.texture)
       this.mInks.delete(sLayer)
+    }
+    for (const [sLayer, oSticker] of this.mStickers) {
+      if (oDoc.layers.some(({ id: sId }) => sId === sLayer)) continue
+      this.oRenderer.forget(oSticker.texture)
+      this.oRenderer.forgetAround(oSticker.around)
+      this.mStickers.delete(sLayer)
     }
     this.paintSoon()
   }
@@ -195,6 +217,10 @@ export class Preview {
   /** What a filter would be tried on: the photo of the layer or, if it has none, what is under it. */
   squareFor(oLayer: Layer): HTMLCanvasElement | undefined {
     if (oLayer.kind === 'text' || oLayer.kind === 'draw') return undefined
+    if (oLayer.kind === 'sticker') {
+      const oPiece = this.pieceOf(oLayer)
+      return oPiece instanceof Promise ? undefined : squareOf(oPiece.photo, this.bWide)
+    }
     if (oLayer.kind === 'photo') return this.mCopies.get(oLayer.picture)?.square
     const aUnder = this.doc.layers.slice(0, this.doc.layers.indexOf(oLayer)).filter((oOne) => !oOne.hidden)
     return this.loading ? undefined : squareOf(this.snap(SQUARE * 2, aUnder), this.bWide)
@@ -226,7 +252,7 @@ export class Preview {
   // ---- Texts -----------------------------------------------------------------------------------
 
   /** Dots that the sheet of a text or of a drawing takes up on the screen from side to side. */
-  private sheetWide(oLayer: TextLayer | DrawLayer): number {
+  private sheetWide(oLayer: TextLayer | DrawLayer | StickerLayer): number {
     const { box: oBox } = lookOf(oLayer, aspectOf(this.doc))
     return Math.max(8, Math.min(TEXT_SIDE, oBox.w * this.doc.w * this.camera.zoom * this.fDots))
   }
@@ -249,6 +275,47 @@ export class Preview {
     this.mTexts.set(oLayer.id, { text: oLayer.text, texture: oTexture, wide: fWide, filled: !sFilling || oFilling !== undefined })
     return oTexture
   }
+  // ---- Stickers --------------------------------------------------------------------------------
+
+  private pieceOf({ picture: sPicture, cut: sCut, part: oPart }: StickerLayer): Promise<Piece> | Piece {
+    let oPiece = this.mPieces.get(sCut)
+    if (!oPiece) {
+      oPiece = (async () => {
+        const oBitmap = await openPhoto(sPicture)
+        const oPhoto = document.createElement('canvas')
+        const fScale = Math.min(1, FILL_SIDE / Math.max(oPart.w * oBitmap.width, oPart.h * oBitmap.height))
+        oPhoto.width = Math.max(1, Math.round(oPart.w * oBitmap.width * fScale))
+        oPhoto.height = Math.max(1, Math.round(oPart.h * oBitmap.height * fScale))
+        penOf(oPhoto, this.bWide).drawImage(oBitmap, oPart.x * oBitmap.width, oPart.y * oBitmap.height, oPart.w * oBitmap.width, oPart.h * oBitmap.height, 0, 0, oPhoto.width, oPhoto.height)
+        oBitmap.close()
+        const oCut = await fillingFrom(sCut, FILL_SIDE, false)
+        const oThumb = paintSticker({ ratio: oPhoto.width / oPhoto.height, dress: {}, margin: { x: 0, y: 0 } }, oPhoto, WHOLE, oCut, 120, false)
+        const oMade = { photo: oPhoto, cut: oCut, thumb: oThumb.toDataURL() }
+        this.mPieces.set(sCut, oMade)
+        return oMade
+      })()
+      this.mPieces.set(sCut, oPiece)
+      oPiece.then(() => this.paintSoon(), (oError: Error) => this.tell.missing(oError.message))
+    }
+    return oPiece
+  }
+  private stickerOf(oLayer: StickerLayer, bExact = false): StickerCopy | undefined {
+    const oKept = this.mStickers.get(oLayer.id)
+    const fWide = this.sheetWide(oLayer)
+    const fOff = oKept ? fWide / oKept.wide : 0
+    if (oKept?.dress === oLayer.dress && oKept.cut === oLayer.cut && (bExact ? Math.abs(fOff - 1) < 0.002 : fOff < 1.6 && fOff > 0.3)) return oKept
+    const oPiece = this.pieceOf(oLayer)
+    if (oPiece instanceof Promise) return oKept
+    paintSticker(oLayer, oPiece.photo, WHOLE, oPiece.cut, Math.round(fWide), this.bWide, this.oPainted)
+    if (oKept) this.oRenderer.forgetAround(oKept.around)
+    const oNew = { cut: oLayer.cut, dress: oLayer.dress, texture: this.oRenderer.upload(this.oPainted, oKept?.texture, true), around: aroundOf(this.oRenderer, this.oPainted), wide: fWide }
+    this.mStickers.set(oLayer.id, oNew)
+    return oNew
+  }
+  async stickerThumb(oLayer: StickerLayer): Promise<string> {
+    return (await this.pieceOf(oLayer)).thumb
+  }
+
   // ---- Drawings --------------------------------------------------------------------------------
 
   /** A new stroke is painted on top of the ones that there were: a drawing with a hundred takes no longer than one with two. */
@@ -386,6 +453,10 @@ export class Preview {
       const oTexture = this.textOf(oLayer)
       return oTexture ? { ...oShared, texture: oTexture } : null
     }
+    if (oLayer.kind === 'sticker') {
+      const oSticker = this.stickerOf(oLayer)
+      return oSticker ? { ...oShared, texture: oSticker.texture, around: oSticker.around } : null
+    }
     if (oLayer.kind === 'draw') {
       const { frame: oFrame } = oLayer
       const { texture: oTexture, region: oRegion } = this.inkOf(oLayer)
@@ -488,6 +559,9 @@ export class Preview {
       } else if (oLayer.kind === 'draw' && !this.oLive) {
         const oWas = this.mInks.get(oLayer.id)
         if (this.inkOf(oLayer, true) !== oWas) this.paintSoon()
+      } else if (oLayer.kind === 'sticker') {
+        const oWas = this.mStickers.get(oLayer.id)
+        if (this.stickerOf(oLayer, true) !== oWas) this.paintSoon()
       }
     }
     for (const oLayer of this.doc.layers) {

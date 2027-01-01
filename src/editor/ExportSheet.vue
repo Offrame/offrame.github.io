@@ -7,8 +7,9 @@ import { maskSheet } from '../engine/mask'
 import { Renderer } from '../engine/renderer'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
 import { paintInk } from '../ink/paint'
-import { aspectOf, isWide, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type TextLayer } from '../project/model'
+import { aspectOf, isWide, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type StickerLayer, type TextLayer } from '../project/model'
 import { fileName, notesOf, openPhoto } from '../project/photos'
+import { paintSticker } from '../sticker/sticker'
 import { openFonts } from '../text/fonts'
 import { paintText } from '../text/paint'
 import Dialog from '../ui/Dialog.vue'
@@ -57,7 +58,7 @@ const sourcesOf = (oDoc: Doc): SourceLayer[] =>
     .filter((oLayer) => !oLayer.hidden && oLayer.opacity)
     .map((oLayer) => ({
       look: lookOf(oLayer, aspectOf(oDoc)),
-      open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : oLayer.kind === 'text' ? (iWide) => textAt(oLayer, iWide, isWide(oDoc)) : oLayer.kind === 'draw' ? async (iWide) => paintInk(oLayer.marks, oLayer.frame, iWide, isWide(oDoc)) : undefined,
+      open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : oLayer.kind === 'text' ? (iWide) => textAt(oLayer, iWide, isWide(oDoc)) : oLayer.kind === 'draw' ? async (iWide) => paintInk(oLayer.marks, oLayer.frame, iWide, isWide(oDoc)) : oLayer.kind === 'sticker' ? (iWide) => stickerAt(oLayer, iWide, isWide(oDoc)) : undefined,
       mask: oLayer.mask && { paint: (iLongest) => maskSheet(oLayer.mask!, sheetRatio(oLayer, oDoc), iLongest), inverse: oLayer.mask.inverse, page: masksPage(oLayer) },
     }))
 /** A text is not enlarged from what is seen: it is painted again at the size of the photo. */
@@ -67,6 +68,15 @@ async function textAt(oLayer: TextLayer, iWide: number, bWide: boolean): Promise
   const oFilling = sFilling ? await fillingFrom(sFilling, Math.min(4096, iWide), bWide) : undefined
   const oSheet = paintText(oLayer.text, iWide, bWide, oFilling)
   if (oFilling) release(oFilling)
+  return oSheet
+}
+
+async function stickerAt(oLayer: StickerLayer, iWide: number, bWide: boolean): Promise<HTMLCanvasElement> {
+  const oCut = await openPhoto(oLayer.cut)
+  const oPhoto = await openPhoto(oLayer.picture)
+  const oSheet = paintSticker(oLayer, oPhoto, oLayer.part, oCut, iWide, bWide)
+  oPhoto.close()
+  oCut.close()
   return oSheet
 }
 

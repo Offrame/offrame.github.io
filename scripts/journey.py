@@ -5,6 +5,7 @@
 """
 import base64
 import io
+import math
 import re
 import sys
 import tempfile
@@ -255,11 +256,37 @@ with sync_playwright() as p:
     touch('touchEnd')
     shot('3-dibujo')
 
+    # A sticker: surrounded loosely, its edge is found, something is taken off and it is put with its outline
+    oPage.get_by_role('button', name='Stickers').click()
+    with oPage.expect_file_chooser() as oChooser:
+        oPage.locator('.from label', has_text='Otra foto').click()
+    oChooser.value.set_files(ART / 'cumbre-fg.webp')
+    oCut = oPage.locator('.cut[role=img]')
+    expect(oCut).to_contain_text('Rodea con el dedo')
+    oBox = oCut.bounding_box()
+    fMidX, fMidY = oBox['x'] + oBox['width'] / 2, oBox['y'] + oBox['height'] / 2
+    oPage.mouse.move(fMidX + 150, fMidY)
+    oPage.mouse.down()
+    for i in range(1, 25):
+        oPage.mouse.move(fMidX + math.cos(i / 24 * math.tau) * 150, fMidY + math.sin(i / 24 * math.tau) * 190)
+    oPage.mouse.up()
+    expect(oPage.get_by_role('button', name='Listo')).to_be_enabled()
+    oPage.get_by_role('radio', name='Quitar').click()
+    oPage.get_by_role('switch', name='Seguir los bordes').click()
+    drag(fMidX - 120, fMidY + 90, fMidX + 120, fMidY + 90)
+    shot('3-recortar')
+    oPage.get_by_role('button', name='Deshacer').click()
+    expect(oPage.get_by_role('button', name='Rehacer')).to_be_enabled()
+    oPage.get_by_role('button', name='Listo').click()
+    expect(oPage.get_by_role('radio', name='Pegatina')).to_have_attribute('aria-checked', 'true')
+    expect(oPage.locator('polygon')).to_have_count(1)
+    shot('3-sticker')
+
     # Going back to the light is going back to the photo, and the text stays as a layer
     oPage.get_by_role('button', name='Ajustar').click()
-    expect(oPage.locator('.adjust .whom')).to_have_text('Foto 3')
+    expect(oPage.locator('.adjust .whom')).to_have_text('Sticker')
     oPage.get_by_role('button', name='Capas').click()
-    expect(oPage.locator('.list li')).to_have_count(8)
+    expect(oPage.locator('.list li')).to_have_count(9)
     expect(oPage.locator('.list li', has_text='Hola desde la cima')).to_contain_text('con máscara')
 
     # What is locked does not move
@@ -324,7 +351,7 @@ with sync_playwright() as p:
 
     # What is kept says nothing to whoever looks at it from outside
     mKept = oPage.evaluate(KEPT)
-    assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 3, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
+    assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 5, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
     assert mKept['readable'] is False, 'The key can be taken out'
     for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone', 'Prueba', 'Cartel', 'Hola', 'wOF2'):
         assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures', 'filters', 'styles', 'fonts')), sClue

@@ -39,6 +39,7 @@ ESCAPES = {
     'events': 'new EventSource(OUT)',
     'video': "const o = document.createElement('video'); o.src = OUT; o.load()",
     'worker': 'new Worker(OUT)',
+    'inside a worker': "new Worker(URL.createObjectURL(new Blob(['fetch(' + JSON.stringify(OUT) + ').catch(() => {}); new WebSocket(' + JSON.stringify(OUT.replace('http', 'ws')) + ')'])))",
     'popup': 'window.open(OUT)',
     'navigation': 'location.href = OUT',
 }

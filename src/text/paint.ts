@@ -3,6 +3,7 @@
    and then what is seen would not be what comes out. */
 
 import { penOf } from '../engine/colour'
+import { extrude, soften, tinted } from '../engine/effects'
 import { borrow, giveBack, sizeFor, type Sheet } from '../engine/sheets'
 import { areReady, EM, measure, penFont, strokeOf } from './fonts'
 import { layoutOf, type Layout, type Mark } from './layout'
@@ -286,104 +287,4 @@ function fillRounded(oPen: Pen, aSpots: { x: number; y: number }[], fRound: numb
   })
   oPen.closePath()
   oPen.fill()
-}
-
-// ---- Effects -----------------------------------------------------------------------------------
-
-/** The shape of a sheet in a single colour. */
-function tinted(oFrom: Sheet, sColour: string, bLively: boolean): Sheet {
-  const oSheet = borrow(oFrom.width, oFrom.height, bLively)
-  const oPen = penOf(oSheet, bLively)
-  oPen.drawImage(oFrom, 0, 0)
-  oPen.globalCompositeOperation = 'source-in'
-  oPen.fillStyle = sColour
-  oPen.fillRect(0, 0, oSheet.width, oSheet.height)
-  oPen.globalCompositeOperation = 'source-over'
-  return oSheet
-}
-/** Drags a shape along. Each step doubles how far it has gone, so that a long way takes as few as a short one. */
-function extrude(oFrom: Sheet, sColour: string, oFar: { x: number; y: number }, bLively: boolean): Sheet {
-  let oNow = tinted(oFrom, sColour, bLively)
-  const iSteps = Math.ceil(Math.hypot(oFar.x, oFar.y))
-  if (!iSteps) return oNow
-  const oStep = { x: oFar.x / iSteps, y: oFar.y / iSteps }
-  for (let iDone = 0; iDone < iSteps; ) {
-    const iNext = Math.min(iDone + 1, iSteps - iDone)
-    const oOther = borrow(oFrom.width, oFrom.height, bLively)
-    const oPen = penOf(oOther, bLively)
-    oPen.drawImage(oNow, 0, 0)
-    oPen.drawImage(oNow, Math.round(oStep.x * iNext), Math.round(oStep.y * iNext))
-    giveBack(oNow)
-    oNow = oOther
-    iDone += iNext
-  }
-  return oNow
-}
-
-/** Paints the blurred shape of a sheet. It is worked out in small, which for something blurred is the same. */
-function soften(oPen: Pen, oFrom: Sheet, fBlur: number, sColour: string, fOpacity: number, fGain: number, fX: number, fY: number): void {
-  const fShrink = Math.max(1, fBlur / 1.7)
-  const w = Math.max(1, Math.ceil(oFrom.width / fShrink))
-  const h = Math.max(1, Math.ceil(oFrom.height / fShrink))
-  const oSmall = shrunk(oFrom, w, h)
-  const oSmallPen = oSmall.getContext('2d', { willReadFrequently: true })!
-  const oPixels = oSmallPen.getImageData(0, 0, w, h)
-  const aAlpha = new Float32Array(w * h)
-  for (let i = 0; i < aAlpha.length; i++) aAlpha[i] = oPixels.data[i * 4 + 3]
-  if (fBlur > 0.3) blur(aAlpha, w, h, fBlur / fShrink)
-  const [iRed, iGreen, iBlue] = [1, 3, 5].map((i) => parseInt(sColour.slice(i, i + 2), 16))
-  for (let i = 0; i < aAlpha.length; i++) {
-    oPixels.data[i * 4] = iRed
-    oPixels.data[i * 4 + 1] = iGreen
-    oPixels.data[i * 4 + 2] = iBlue
-    // Turning it up does not cut it off: it gets closer and closer to full
-    oPixels.data[i * 4 + 3] = fGain === 1 ? aAlpha[i] + 0.5 : 255 * (1 - Math.exp((-aAlpha[i] / 255) * fGain)) + 0.5
-  }
-  oSmallPen.putImageData(oPixels, 0, 0)
-  oPen.save()
-  oPen.globalAlpha = fOpacity
-  oPen.imageSmoothingQuality = 'high'
-  oPen.drawImage(oSmall, fX, fY, oFrom.width, oFrom.height)
-  oPen.restore()
-}
-/** A sheet that is read from all the time works better if it is always the same one. */
-let oReader: Sheet | undefined
-function shrunk(oFrom: Sheet, w: number, h: number): Sheet {
-  oReader ??= document.createElement('canvas')
-  let oNow = oFrom
-  const aUsed: Sheet[] = []
-  // By halves: to do it in one go is to leave out most of the points
-  while (oNow.width > w * 2.2) {
-    const oHalf = borrow(Math.ceil(oNow.width / 2), Math.ceil(oNow.height / 2), false)
-    oHalf.getContext('2d')!.drawImage(oNow, 0, 0, oHalf.width, oHalf.height)
-    aUsed.push(oHalf)
-    oNow = oHalf
-  }
-  oReader.width = w
-  oReader.height = h
-  oReader.getContext('2d', { willReadFrequently: true })!.drawImage(oNow, 0, 0, w, h)
-  giveBack(...aUsed)
-  return oReader
-}
-/** Three averages in a row are, to the eye, a true blur. */
-function blur(aValues: Float32Array, w: number, h: number, fBlur: number): void {
-  const fIdeal = Math.sqrt((12 * fBlur * fBlur) / 3 + 1)
-  const iLow = Math.floor(fIdeal) - (Math.floor(fIdeal) % 2 ? 0 : 1)
-  const iFew = Math.round((12 * fBlur * fBlur - 3 * iLow * iLow - 12 * iLow - 9) / (-4 * iLow - 4))
-  const aOther = new Float32Array(Math.max(w, h))
-  for (let iPass = 0; iPass < 3; iPass++) {
-    const iReach = ((iPass < iFew ? iLow : iLow + 2) - 1) / 2
-    for (let y = 0; y < h; y++) average(aValues, aOther, y * w, 1, w, iReach)
-    for (let x = 0; x < w; x++) average(aValues, aOther, x, w, h, iReach)
-  }
-}
-function average(aValues: Float32Array, aOther: Float32Array, iStart: number, iStep: number, iCount: number, iReach: number): void {
-  let fSum = 0
-  const at = (i: number): number => (i < 0 || i >= iCount ? 0 : aValues[iStart + i * iStep])
-  for (let i = -iReach; i <= iReach; i++) fSum += at(i)
-  for (let i = 0; i < iCount; i++) {
-    aOther[i] = fSum / (iReach * 2 + 1)
-    fSum += at(i + iReach + 1) - at(i - iReach)
-  }
-  for (let i = 0; i < iCount; i++) aValues[iStart + i * iStep] = aOther[i]
 }

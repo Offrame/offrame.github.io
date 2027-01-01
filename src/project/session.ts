@@ -86,6 +86,12 @@ export class Session {
   redo(): string | null {
     return this.step(this.oHistory.redo())
   }
+  /** Photos that nothing leads to any more, not even going back. */
+  async sweep(): Promise<void> {
+    const aUsed = picturesOf(this.oHistory.docs)
+    const aLeft = (await pictureIds(this.id)).filter((sPicture) => !aUsed.has(sPicture))
+    if (aLeft.length) await dropPictures(aLeft)
+  }
   rename(sName: string): void {
     if (!sName.trim()) return
     this.name.value = sName.trim().slice(0, 60)
