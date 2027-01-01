@@ -4,6 +4,7 @@
     python3 scripts/collage.py [folder for screenshots]
 """
 import io
+import re
 import sys
 import time
 from pathlib import Path
@@ -105,7 +106,7 @@ with sync_playwright() as p:
     oPanel.get_by_role('radio', name='Foto desenfocada').click()
     oPanel.get_by_role('tab', name='Formato').click()
     oPanel.get_by_role('radio', name='1 por 1').click()
-    expect(oPage.locator('.stage canvas').first).to_have_attribute('aria-label', __import__('re').compile('4096 por 4096'))
+    expect(oPage.locator('.stage canvas').first).to_have_attribute('aria-label', re.compile('4096 por 4096'))
     shot('c3-formato')
 
     # Cells that are divided, filled, joined and kept as a template
@@ -152,6 +153,22 @@ with sync_playwright() as p:
     print(f'Exported against seen: {fApart:.2f} of 255 on average')
     assert fApart < 2, fApart
 
+    # With its layers apart, for other programs: the same picture, and one layer for each thing
+    oPage.get_by_role('button', name='Exportar').click()
+    oPage.get_by_role('radio', name='PSD').click()
+    oPage.get_by_role('radio', name='Pequeño').click()
+    expect(oPage.get_by_role('button', name='Guardar PSD')).to_be_enabled(timeout=120_000)
+    with oPage.expect_download() as oWait:
+        oPage.get_by_role('button', name='Guardar PSD').click()
+    oLayered = Image.open(oWait.value.path())
+    # Pillow leaves out the layers that have a mask, so their names are read from the file
+    aBytes = Path(oWait.value.path()).read_bytes()
+    aNames = [aBytes[o.end() + 8:o.end() + 8 + 2 * int.from_bytes(aBytes[o.end() + 4:o.end() + 8])].decode('utf-16-be') for o in re.finditer(b'8BIMluni', aBytes)]
+    assert oLayered.format == 'PSD' and len(aNames) == 7 and aNames[0] == 'Fondo' and aNames[-1] == 'Montañas', aNames
+    fApart = apart(oOut.convert('RGB').resize(oLayered.size, Image.LANCZOS), oLayered.convert('RGB'), 2)
+    print(f'With its layers apart: {fApart:.2f} of 255')
+    assert fApart < 1, fApart
+
     # And it is there when coming back
     oPage.wait_for_timeout(900)
     oPage.reload()
@@ -167,6 +184,26 @@ with sync_playwright() as p:
     for _ in range(4):
         oPage.get_by_role('button', name='Deshacer').click()
     shot('c6-deshecho')
+
+    # The design is kept and used again with other photos: what is written stays
+    oPage.get_by_role('button', name='Exportar').click()
+    oPage.get_by_role('button', name='Guardar como plantilla').click()
+    expect(oPage.get_by_text('Está en el menú, en Plantillas')).to_be_visible()
+    oPage.get_by_role('button', name='Cerrar').click()
+    oPage.get_by_role('button', name='Guardar y volver al menú').click()
+    oPage.get_by_role('button', name='Plantillas 1 guardada').click()
+    shot('c7-plantillas')
+    oPage.get_by_label('Usar la plantilla Collage').set_input_files([ART / 'alba.webp', ART / 'noche.webp'])
+    expect(oPage.locator('section.collage')).to_be_visible()
+    ready()
+    shot('c8-usada')
+    oPage.get_by_role('button', name='Guardar y volver al menú').click()
+    expect(oPage.get_by_role('button', name='Proyectos 2 guardados')).to_be_visible()
+    oPage.get_by_role('button', name='Plantillas 1 guardada').click()
+    oPage.get_by_role('button', name='Opciones de').click()
+    oPage.get_by_role('button', name='Borrar').click()
+    oPage.get_by_role('button', name='Borrar «').click()
+    expect(oPage.get_by_text('Todavía no hay ninguna')).to_be_visible()
 
     print('Errors in the console:', aErrors)
     assert not aErrors

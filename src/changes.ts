@@ -4,6 +4,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.9', what: ['Plantillas: guarda cualquier diseño y úsalo otra vez con otras fotos', 'Exportar en PSD con las capas por separado, para Photoshop y otros programas', 'Cambiar el nombre de los proyectos'] },
   { name: '0.8', what: ['Collage: de 1 a 12 fotos, con plantillas para cada número', 'Arrastra los bordes para dar más espacio a una foto, y mantén pulsada una para cambiarla de sitio', 'Separación, esquinas, fondo y formato', 'Divide y une huecos para hacer tus plantillas, y guárdalas', 'Cada foto se edita por separado con todas las herramientas'] },
   { name: '0.7', what: ['Borrador: pinta encima de lo que sobra y se rellena con lo de alrededor, sin IA', 'Si no te gusta el relleno, prueba otro', 'Clonar: copia una parte de la foto en otro sitio', 'La foto original no se toca: los arreglos se quitan cuando quieras'] },
   { name: '0.6', what: ['Stickers: rodea algo con el dedo y se recorta solo por su borde, sin IA', 'Contorno y sombra alrededor del recorte', 'Si lo recortas de la misma foto, queda encima de donde estaba: puedes meter un texto detrás'] },

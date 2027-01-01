@@ -11,6 +11,8 @@ export interface Ready {
   picture: string
   ratio: number
   lively?: boolean
+  w?: number
+  h?: number
 }
 export interface PageShape {
   id: string
@@ -52,6 +54,11 @@ export function roomOf({ clip: oClip }: Look, fAspect: number): Box {
   if (!oClip) return WHOLE
   const { x, y, w, h } = boxOf(oClip.points)
   return { x: x / fAspect, y, w: w / fAspect, h }
+}
+/** The same, in whole dots of a page of that size. */
+export function clipArea({ points: aPoints }: Shape, iWide: number, iHigh: number): { left: number; top: number; right: number; bottom: number } {
+  const { x, y, w, h } = boxOf(aPoints)
+  return { left: Math.max(0, Math.floor(x * iHigh) - 1), top: Math.max(0, Math.floor(y * iHigh) - 1), right: Math.min(iWide, Math.ceil((x + w) * iHigh) + 1), bottom: Math.min(iHigh, Math.ceil((y + h) * iHigh) + 1) }
 }
 export const photoAt = (oDoc: Doc, sCell: string): PhotoLayer | undefined => oDoc.layers.find((oLayer): oLayer is PhotoLayer => oLayer.kind === 'photo' && oLayer.cell === sCell)
 export const celled = (oDoc: Doc): PhotoLayer[] => oDoc.layers.filter((oLayer): oLayer is PhotoLayer => oLayer.kind === 'photo' && !!oLayer.cell)
@@ -102,6 +109,13 @@ export function reframe(oPlace: Place, fRatio: number, oWas: Box, fAspectWas: nu
 
 // ---- The whole page ----------------------------------------------------------------------------
 
+/** How many times larger what is on top has to be, as a fraction of the width, to look the same on a page of another shape. */
+const keepFor = (fWas: number, fNow: number): number => (fNow === fWas ? 1 : (fWas / fNow) * (Math.min(1, fNow) / Math.min(1, fWas)))
+/** The same things on a page of another shape. */
+export function resized(oDoc: Doc, oSize: { w: number; h: number }): Doc {
+  const fKeep = keepFor(aspectOf(oDoc), oSize.w / oSize.h)
+  return { ...oDoc, ...oSize, layers: oDoc.layers.map((oLayer) => (oLayer.kind === 'adjust' ? oLayer : { ...oLayer, place: { ...oLayer.place, w: oLayer.place.w * fKeep } })) }
+}
 /** Shares the page out in another way, and each photo goes along with its cell. What is on top keeps its size. */
 export function regrid(oDoc: Doc, oGrid: Grid, oSize: { w: number; h: number } = oDoc): Doc {
   const fWas = aspectOf(oDoc)
@@ -109,8 +123,7 @@ export function regrid(oDoc: Doc, oGrid: Grid, oSize: { w: number; h: number } =
   const mBefore = shapesIn(oDoc)
   const oNew: Doc = { ...oDoc, w: oSize.w, h: oSize.h, grid: oGrid }
   const mAfter = shapesIn(oNew)
-  // Sizes are fractions of the width: on a page of another shape, they have to be worked out again
-  const fKeep = fAspect === fWas ? 1 : (fWas / fAspect) * (Math.min(1, fAspect) / Math.min(1, fWas))
+  const fKeep = keepFor(fWas, fAspect)
   return {
     ...oNew,
     layers: oDoc.layers.map((oLayer) => {

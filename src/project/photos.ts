@@ -57,9 +57,9 @@ export const openFixes = (aFixes: Fix[] = []): Promise<OpenFix[]> => Promise.all
 export const closeFixes = (aFixes: OpenFix[]): void => aFixes.forEach(({ image: oImage }) => oImage.close())
 export const notesOf = async (sId: string): Promise<PictureNote | null> => (await getPicture<PictureNote>(sId))?.note ?? null
 
-const ENDINGS: Record<PhotoOutput['type'], string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+const ENDINGS: Record<PhotoOutput['type'] | 'psd', string> = { psd: 'psd', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 /** A name that every system accepts. */
-export const fileName = (sName: string, sType: PhotoOutput['type']): string => `${sName.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 80) || 'Foto'}.${ENDINGS[sType]}`
+export const fileName = (sName: string, sType: PhotoOutput['type'] | 'psd'): string => `${sName.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 80) || 'Foto'}.${ENDINGS[sType]}`
 /** What iOS calls every photo says nothing: the day does. */
 export const collageName = (oNow = new Date()): string => `Collage del ${oNow.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`
 export function projectName(sFile: string, oNow = new Date()): string {

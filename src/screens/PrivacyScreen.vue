@@ -116,7 +116,7 @@ const GESTURES = [
 
     <Dialog v-if="sLicences" title="Licencias de las fuentes" @close="sLicences = ''"><pre>{{ sLicences }}</pre></Dialog>
     <Dialog v-if="bSure" title="Borrar todo" @close="bSure = false">
-      <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, tus filtros, estilos y fuentes, la clave que lo cifra todo y los resultados de la prueba. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
+      <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, tus plantillas, filtros, estilos y fuentes, la clave que lo cifra todo y los resultados de la prueba. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
       <button type="button" class="act bad" @click="wipe">Borrar todo para siempre</button>
       <button type="button" class="act" @click="bSure = false">Cancelar</button>
     </Dialog>

@@ -45,9 +45,10 @@ export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas,
   return oAround
 }
 
-/** Builds the whole picture. `sPaper` is the colour behind it; without one, what is see-through stays so. */
-export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], oSize: { w: number; h: number }, sPaper?: string, onProgress: (fDone: number) => void = () => {}, oStop?: AbortSignal, iSide = TILE): Promise<OffscreenCanvas> {
-  let oPage = new OffscreenCanvas(oSize.w, oSize.h)
+/** Builds the whole picture. `sPaper` is the colour behind it; without one, what is see-through stays so. With a page that
+    is already begun, it goes on from it. */
+export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], oSize: { w: number; h: number }, sPaper?: string, onProgress: (fDone: number) => void = () => {}, oStop?: AbortSignal, iSide = TILE, oStart?: OffscreenCanvas): Promise<OffscreenCanvas> {
+  let oPage = oStart ?? new OffscreenCanvas(oSize.w, oSize.h)
   if (sPaper) {
     const oPen = penOf(oPage, oRenderer.wide)
     oPen.fillStyle = sPaper

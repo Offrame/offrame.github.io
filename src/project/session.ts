@@ -16,8 +16,10 @@ export interface Card {
   h: number
   layers: number
   thumb: string
+  /** How many photos can be changed in it, if it is a template and not a project. */
+  slots?: number
 }
-interface SavedProject {
+export interface SavedProject {
   version: 1
   name: string
   created: number
@@ -147,8 +149,13 @@ export class Session {
   }
 }
 
-export const listProjects = async (): Promise<Card[]> => (await allCards<Card>()).sort((oOne, oOther) => oOther.changed - oOne.changed)
+export const listProjects = async (): Promise<Card[]> => (await allCards<Card>()).filter(({ slots: iSlots }) => iSlots === undefined).sort((oOne, oOther) => oOther.changed - oOne.changed)
 
+export async function renameProject(oCard: Card, sName: string): Promise<void> {
+  const oSaved = await getProject<SavedProject>(oCard.id)
+  const sTidy = sName.trim().slice(0, 60)
+  if (oSaved && sTidy) await putProject(oCard.id, { ...oSaved, name: sTidy }, { ...oCard, name: sTidy })
+}
 /** A project of its own, with its own copies of the photos: deleting one never touches the other. */
 export async function copyProject(oCard: Card): Promise<void> {
   const oSaved = await getProject<SavedProject>(oCard.id)

@@ -11,21 +11,25 @@ import { APP_NAME } from '../config'
 import { network } from '../lib/network'
 import { acceptVersion, version } from '../lib/version'
 import { listProjects, type Card } from '../project/session'
+import { listTemplates } from '../project/templates'
 import Icon from '../ui/Icon.vue'
 
 const { opening } = defineProps<{ opening: boolean }>()
-const emit = defineEmits<{ photo: [File]; collage: [File[]]; open: [string]; go: ['projects' | 'privacy'] }>()
+const emit = defineEmits<{ photo: [File]; collage: [File[]]; open: [string]; go: ['projects' | 'templates' | 'privacy'] }>()
 
 const LATER = {
-  templates: 'Plantillas: guardar cualquier diseño tuyo y reutilizarlo cambiando las fotos.',
   video: 'Vídeo: cortes, texto animado y música sacada de otros vídeos tuyos. Llega cuando foto y collage estén terminados.',
   smart: 'Herramientas con IA: recortar con un toque y retoque facial, dentro del móvil y sin conexión.',
 }
 const sHint = ref<keyof typeof LATER | ''>('')
 const aProjects = shallowRef<Card[]>([])
+const aTemplates = shallowRef<Card[]>([])
 const bLate = ref(false)
 
-onMounted(async () => (aProjects.value = await listProjects().catch(() => [])))
+onMounted(async () => {
+  aProjects.value = await listProjects().catch(() => [])
+  aTemplates.value = await listTemplates().catch(() => [])
+})
 function choose(oEvent: Event): void {
   const oInput = oEvent.target as HTMLInputElement
   const oFile = oInput.files?.[0]
@@ -88,7 +92,10 @@ function drop(oEvent: DragEvent): void {
           <img v-if="aProjects[0]?.thumb" :src="aProjects[0].thumb" alt="" /><Icon v-else name="layers" :size="26" />
           <span>Proyectos<small v-if="aProjects.length">{{ aProjects.length === 1 ? '1 guardado' : `${aProjects.length} guardados` }}</small></span>
         </button>
-        <button type="button" class="shut" :aria-pressed="sHint === 'templates'" aria-label="Plantillas, todavía no disponible" @click="sHint = 'templates'"><Icon name="grid" :size="26" /><span>Plantillas<small>Todavía no</small></span></button>
+        <button type="button" @click="emit('go', 'templates')">
+          <img v-if="aTemplates[0]?.thumb" :src="aTemplates[0].thumb" alt="" /><Icon v-else name="grid" :size="26" />
+          <span>Plantillas<small v-if="aTemplates.length">{{ aTemplates.length === 1 ? '1 guardada' : `${aTemplates.length} guardadas` }}</small></span>
+        </button>
       </div>
     </div>
 

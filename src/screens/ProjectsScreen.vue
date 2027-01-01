@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, shallowRef } from 'vue'
-import { copyProject, listProjects, type Card } from '../project/session'
+import { copyProject, listProjects, renameProject, type Card } from '../project/session'
+import { keepAsTemplate } from '../project/templates'
 import { dropProject } from '../project/vault'
 import Dialog from '../ui/Dialog.vue'
 import IconButton from '../ui/IconButton.vue'
@@ -10,6 +11,8 @@ const emit = defineEmits<{ open: [string]; leave: [] }>()
 const aCards = shallowRef<Card[] | null>(null)
 const oChosen = shallowRef<Card | null>(null)
 const bSure = ref(false)
+const bNaming = ref(false)
+const sName = ref('')
 
 const load = async (): Promise<void> => void (aCards.value = await listProjects())
 onMounted(() => load().catch(sayError))
@@ -31,7 +34,7 @@ async function act(work: () => Promise<void>, sDone: string): Promise<void> {
     sayError(oError)
   } finally {
     oChosen.value = null
-    bSure.value = false
+    bSure.value = bNaming.value = false
   }
 }
 </script>
@@ -51,11 +54,17 @@ async function act(work: () => Promise<void>, sDone: string): Promise<void> {
       </li>
     </ul>
 
-    <Dialog v-if="oChosen" :title="oChosen.name" @close="((oChosen = null), (bSure = false))">
-      <template v-if="!bSure">
+    <Dialog v-if="oChosen" :title="oChosen.name" @close="((oChosen = null), (bSure = bNaming = false))">
+      <form v-if="bNaming" @submit.prevent="act(() => renameProject(oChosen!, sName), 'Nombre cambiado')">
+        <input v-model="sName" type="text" maxlength="60" aria-label="Nombre del proyecto" @vue:mounted="({ el }: any) => el.select()" />
+        <button type="submit" :disabled="!sName.trim()">Guardar</button>
+      </form>
+      <template v-else-if="!bSure">
         <p>{{ oChosen.w }} × {{ oChosen.h }} píxeles. Creado el {{ new Date(oChosen.created).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }) }}.</p>
         <button type="button" class="act" @click="emit('open', oChosen!.id)">Abrir</button>
         <button type="button" class="act" @click="act(() => copyProject(oChosen!), 'Proyecto duplicado')">Duplicar</button>
+        <button type="button" class="act" @click="((sName = oChosen!.name), (bNaming = true))">Cambiar el nombre</button>
+        <button type="button" class="act" @click="act(() => keepAsTemplate(oChosen!), 'Guardado en Plantillas')">Guardar como plantilla</button>
         <button type="button" class="act bad" @click="bSure = true">Borrar</button>
       </template>
       <template v-else>
@@ -82,4 +91,7 @@ ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))
 p { color: var(--ink-soft); }
 .act { min-height: 52px; border-radius: var(--r-control); background: var(--ground); font-weight: 650; }
 .act.bad { color: var(--bad); }
+form { display: flex; gap: 8px; }
+form input { flex: 1; min-width: 0; height: 52px; padding: 0 14px; border: 0; border-radius: var(--r-control); background: var(--ground); }
+form button { padding: 0 20px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 </style>

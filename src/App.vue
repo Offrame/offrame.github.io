@@ -9,15 +9,17 @@ import { MOST_CELLS } from './collage/grid'
 import { newId } from './project/model'
 import { loadFonts } from './project/own-fonts'
 import { collageName, projectName, takePhoto } from './project/photos'
-import { Session } from './project/session'
+import { Session, type Card } from './project/session'
+import { useTemplate } from './project/templates'
 import EditorScreen from './screens/EditorScreen.vue'
 import LabScreen from './screens/LabScreen.vue'
 import MenuScreen from './screens/MenuScreen.vue'
 import PrivacyScreen from './screens/PrivacyScreen.vue'
 import ProjectsScreen from './screens/ProjectsScreen.vue'
+import TemplatesScreen from './screens/TemplatesScreen.vue'
 import { notice, say, sayError } from './ui/notice'
 
-type Screen = 'menu' | 'projects' | 'privacy' | 'lab' | 'editor'
+type Screen = 'menu' | 'projects' | 'templates' | 'privacy' | 'lab' | 'editor'
 const sScreen = ref<Screen>('menu')
 const oSession = shallowRef<Session | null>(null)
 /** Asked before the first photo is opened: whether the colours of a phone come through whole. */
@@ -59,17 +61,28 @@ const startWith = (oFile: File): Promise<void> =>
     oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
     return Session.start(sId, projectName(oFile.name), oPicture)
   })
+/** One after another, for a project that is about to be made. */
+async function bring(aFiles: File[], sOwner: string, iMost: number): Promise<Ready[]> {
+  const aPhotos: Ready[] = []
+  for (const oFile of aFiles.slice(0, iMost)) {
+    const { id: sPicture, note: oNote, kept: oKept } = await takePhoto(oFile, newId(), sOwner, false)
+    oKept.catch(() => say('No se ha podido guardar una de las fotos. ¿Queda sitio en el dispositivo?', true))
+    aPhotos.push({ picture: sPicture, ratio: oNote.w / oNote.h, lively: oNote.lively, w: oNote.w, h: oNote.h })
+  }
+  return aPhotos
+}
 const startCollage = (aFiles: File[]): Promise<void> =>
   open(async () => {
     const sId = newId()
-    const aPhotos: Ready[] = []
-    for (const oFile of aFiles.slice(0, MOST_CELLS)) {
-      const oPicture = await takePhoto(oFile, newId(), sId, false)
-      oPicture.kept.catch(() => say('No se ha podido guardar una de las fotos. ¿Queda sitio en el dispositivo?', true))
-      aPhotos.push({ picture: oPicture.id, ratio: oPicture.note.w / oPicture.note.h, lively: oPicture.note.lively })
-    }
+    const aPhotos = await bring(aFiles, sId, MOST_CELLS)
     if (aFiles.length > MOST_CELLS) say(`Caben ${MOST_CELLS} fotos: se han cogido las primeras`)
     return Session.startWith(sId, collageName(), newCollage(aPhotos), 'Hacer el collage')
+  })
+const startFrom = (oCard: Card, aFiles: File[]): Promise<void> =>
+  open(async () => {
+    const sId = newId()
+    const aPhotos = await bring(aFiles, sId, oCard.slots === 1 ? 1 : MOST_CELLS)
+    return useTemplate(oCard, sId, aFiles.length === 1 && oCard.slots === 1 ? projectName(aFiles[0].name) : oCard.name, aPhotos)
   })
 function leaveEditor(): void {
   go('menu')
@@ -88,6 +101,7 @@ onMounted(() => {
 <template>
   <MenuScreen v-if="sScreen === 'menu'" :opening="bOpening" @photo="startWith" @collage="startCollage" @open="(sId) => open(() => Session.open(sId))" @go="go" />
   <ProjectsScreen v-else-if="sScreen === 'projects'" @open="(sId) => open(() => Session.open(sId))" @leave="go('menu')" />
+  <TemplatesScreen v-else-if="sScreen === 'templates'" :opening="bOpening" @use="startFrom" @leave="go('menu')" />
   <PrivacyScreen v-else-if="sScreen === 'privacy'" @leave="go('menu')" @lab="go('lab')" />
   <LabScreen v-else-if="sScreen === 'lab'" @leave="go('privacy')" />
   <EditorScreen v-else-if="oSession" :key="oSession.id" class="dark" :session="oSession" @leave="leaveEditor" />
