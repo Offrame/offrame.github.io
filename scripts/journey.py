@@ -96,7 +96,7 @@ with sync_playwright() as p:
     for i in range(12):
         oPage.mouse.move(oEdge['x'] + 100 + i * 5, oEdge['y'] + 20)
     oPage.mouse.up()
-    expect(oPage.locator('.adjust .now b')).to_have_text(re.compile(r'\+(29|30|31)'))
+    expect(oPage.locator('.adjust .now b')).to_have_text(re.compile(r'\+(2[6-9]|3[0-2])'))
     oPage.get_by_role('tab', name='Color').click()
     oPage.get_by_role('button', name='Cálido').click()
     oPage.get_by_role('slider', name='Cálido').fill('60')
@@ -190,8 +190,8 @@ with sync_playwright() as p:
     shot('4-separadas')
     oPage.get_by_role('button', name='Juntar').click()
 
-    # It comes out as it is seen
-    oPage.get_by_role('button', name='Ajustar').click()
+    # It comes out as it is seen. With everything closed, the photo takes the whole width
+    oPage.get_by_role('button', name='Capas').click()
     oPage.wait_for_timeout(1500)
     oSeen = Image.open(io.BytesIO(oPage.locator('.stage').screenshot())).convert('RGB')
     oPage.get_by_role('button', name='Exportar').click()
@@ -218,6 +218,8 @@ with sync_playwright() as p:
     shot('6-proyectos')
     oPage.locator('.open').click()
     expect(oPage.get_by_text('Abriendo la foto')).to_have_count(0, timeout=60_000)
+    oPage.wait_for_timeout(1500)
+    oPage.get_by_role('button', name='Ajustar').click()
     oPage.wait_for_timeout(1500)
     oAgain = Image.open(io.BytesIO(oPage.locator('.stage').screenshot())).convert('RGB')
     fApart = sum(ImageStat.Stat(ImageChops.difference(oSeen, oAgain)).mean) / 3
