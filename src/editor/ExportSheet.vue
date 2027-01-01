@@ -244,7 +244,7 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <Dialog title="Exportar" @close="emit('close')">
+  <Dialog title="Exportar" :busy="oMovie.making" @close="emit('close')">
     <div role="radiogroup" aria-label="Formato" :class="bMoves ? 'five' : 'four'">
       <button v-if="bMoves" type="button" role="radio" :aria-checked="bMovie" @click="bMovie = true">MP4</button>
       <button v-for="oOne in FORMATS" :key="oOne.type" type="button" role="radio" :aria-checked="!bMovie && oOne.type === oChoice.type" :disabled="oOne.type === 'image/webp' && !bWebp" @click="pickFormat(oOne.type)">{{ oOne.name }}</button>

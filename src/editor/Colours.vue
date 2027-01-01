@@ -43,7 +43,7 @@ function choose(sColour: string): void {
 </template>
 
 <style scoped>
-.colours { flex: 1; min-width: 0; align-items: center; gap: 2px; height: 48px; padding: 0 14px; }
+.colours { flex: 1; min-width: 0; align-items: center; gap: 2px; height: 44px; padding: 0 14px; }
 .colours > * { position: relative; flex: none; display: grid; place-items: center; width: 42px; height: 44px; }
 span { width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28); }
 [aria-pressed='true'] span { outline: 2px solid #fff; outline-offset: 3px; }

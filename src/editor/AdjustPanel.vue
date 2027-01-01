@@ -7,7 +7,7 @@ import { copied, copyLight, hasLight, isSameLight, lightFor, loadCopied } from '
 import { changeLayer } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import Ruler from '../ui/Ruler.vue'
-import { say, sayError } from '../ui/notice'
+import { once, say, sayError } from '../ui/notice'
 import { useTwice } from '../ui/twice'
 import ToAll from './ToAll.vue'
 import { CONTROLS, FAMILIES, isTouched, LINES, useDesk, usePreview, useSession, type Control } from './desk'
@@ -83,6 +83,7 @@ const SHAPES = [{ name: 'Suave', points: [0, 0, 0.27, 0.22, 0.73, 0.79, 1, 1] },
 watch(oLayer, (oNow, oWas) => {
   if (oNow?.id !== oWas?.id) oDesk.adjustView = 'dials'
 })
+watch(() => oDesk.adjustView === 'curve', (bCurve) => bCurve && once('curve', 'Toca la línea para añadir un punto y arrástralo. Dos toques en un punto lo quitan'))
 </script>
 
 <template>
@@ -102,10 +103,10 @@ watch(oLayer, (oNow, oWas) => {
           <b>{{ signed(oRecipe[oOne.id]) }}</b>
         </div>
         <div class="plain">
-          <button v-for="oOne in oGroup.views" :key="oOne.id" type="button" @click="oDesk.adjustView = oOne.id">{{ oOne.name }}<span v-if="isOn(oOne.id)" class="dot" role="img" aria-label="con cambios" /></button>
-          <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup">Restablecer</button>
-          <button v-if="bCopies" type="button" @click="copy">Copiar</button>
-          <button v-if="bPastes" type="button" @click="paste">Pegar</button>
+          <button v-for="oOne in oGroup.views" :key="oOne.id" type="button" class="chip" @click="oDesk.adjustView = oOne.id">{{ oOne.name }}<span v-if="isOn(oOne.id)" class="dot" role="img" aria-label="con cambios" /></button>
+          <button v-if="isTouched(oRecipe, oGroup)" type="button" class="chip quiet" @click="resetGroup">Restablecer</button>
+          <button v-if="bCopies" type="button" class="chip" @click="copy">Copiar</button>
+          <button v-if="bPastes" type="button" class="chip" @click="paste">Pegar</button>
         </div>
       </template>
 
@@ -147,10 +148,9 @@ watch(oLayer, (oNow, oWas) => {
         <button v-for="oOne in LINES" :key="oOne.id" type="button" :aria-pressed="oOne.id === oDesk.line" :style="{ color: oOne.id === oDesk.line ? oOne.colour : undefined }" @click="oDesk.line = oOne.id">{{ oOne.name }}</button>
       </div>
       <div class="plain">
-        <button v-for="oOne in SHAPES" :key="oOne.name" type="button" @click="change({ curve: { ...oRecipe.curve, all: [...oOne.points] } }, `Curva: ${oOne.name.toLowerCase()}`)">{{ oOne.name }}</button>
-        <button v-if="isOn('curve')" type="button" class="back" @click="change({ curve: undefined }, 'Restablecer la curva')">Restablecer</button>
+        <button v-for="oOne in SHAPES" :key="oOne.name" type="button" class="chip" @click="change({ curve: { ...oRecipe.curve, all: [...oOne.points] } }, `Curva: ${oOne.name.toLowerCase()}`)">{{ oOne.name }}</button>
+        <button v-if="isOn('curve')" type="button" class="chip quiet" @click="change({ curve: undefined }, 'Restablecer la curva')">Restablecer</button>
       </div>
-      <p class="hint">Toca la línea para añadir un punto y arrástralo. Dos toques en un punto lo quitan.</p>
     </template>
   </section>
 </template>
@@ -158,7 +158,7 @@ watch(oLayer, (oNow, oWas) => {
 <style scoped>
 .adjust { display: flex; flex-direction: column; min-height: 172px; }
 .groups { display: flex; justify-content: space-between; padding: 0 var(--edge); }
-.groups button { display: flex; align-items: center; height: 44px; color: #b0b0b0; font-weight: 500; }
+.groups button { display: flex; align-items: center; min-width: 40px; height: 44px; color: var(--ink-dim); font-weight: 500; }
 .groups [aria-selected='true'] { color: #fff; font-weight: 700; }
 .dot { flex: none; width: 5px; height: 5px; margin: 0 0 8px 3px; border-radius: 50%; background: var(--accent-soft); }
 
@@ -178,12 +178,9 @@ watch(oLayer, (oNow, oWas) => {
 .long { display: flex; align-items: center; gap: 10px; padding: 0 14px; }
 .long .whom { flex: none; max-width: 26%; padding-left: 4px; }
 
-.line { display: flex; align-items: center; gap: 12px; height: 44px; }
-.line > b { flex: none; width: 42px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-.line > span { flex: none; width: 92px; }
+.line > b { width: 42px; font-weight: 700; }
+.line > span { width: 92px; color: inherit; font-size: inherit; }
 .plain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 52px; padding: 4px var(--edge); }
-.plain button { display: flex; align-items: center; height: 40px; padding: 0 14px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
-.plain .back { background: none; color: var(--accent-soft); }
 header { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--edge); }
 h2 { font-size: var(--t-body); font-weight: 700; }
 .done { height: 44px; color: var(--accent-soft); font-weight: 600; }
@@ -197,9 +194,8 @@ h2 { font-size: var(--t-body); font-weight: 700; }
 .sides [aria-pressed='true'] { color: #fff; font-weight: 700; }
 .sides b { font-weight: 650; font-variant-numeric: tabular-nums; }
 .sides .set { color: var(--accent-soft); }
-.hint { padding: 4px var(--edge) 0; font-size: var(--t-small); line-height: 1.35; color: var(--ink-soft); }
 @media (min-width: 1000px) {
   .adjust { min-height: 0; }
-  .groups, .plain, header, .hint, .families, .sides, .long { padding: 0; }
+  .groups, .plain, header, .families, .sides, .long { padding: 0; }
 }
 </style>

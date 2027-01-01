@@ -64,7 +64,7 @@ const TERMS = [
 ]
 const GESTURES = [
   ['Un toque', 'elegir una capa'], ['Dos toques', 'ampliar, y volver a verla entera'], ['Dos toques en un texto', 'escribirlo'], ['Toque en la herramienta abierta', 'cerrarla'], ['Dos dedos', 'ampliar la foto, o girar y cambiar de tamaño la capa'],
-  ['Mantener pulsada una foto de un collage', 'cambiarla de sitio'], ['Toque con dos dedos', 'deshacer'], ['Toque con tres dedos', 'rehacer'], ['Dos toques en una regla', 'dejarla a cero'],
+  ['Arrastrar un borde de un collage', 'repartir el espacio'], ['Mantener pulsada una foto de un collage', 'cambiarla de sitio'], ['Toque en la línea de la curva', 'añadir un punto; con dos toques se quita'], ['Toque con dos dedos', 'deshacer'], ['Toque con tres dedos', 'rehacer'], ['Dos toques en una regla', 'dejarla a cero'],
 ]
 </script>
 

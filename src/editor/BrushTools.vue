@@ -18,12 +18,12 @@ const BRUSHES = [{ id: 'hide', name: 'Ocultar' }, { id: 'show', name: 'Mostrar' 
 
 <template>
   <div class="brush-tools">
-    <div class="strip acts">
-      <button v-for="oOne in BRUSHES" :key="oOne.id" type="button" :aria-pressed="oDesk.brush.kind === oOne.id" @click="oDesk.brush.kind = oOne.id">{{ oOne.name }}</button>
+    <div class="strip chips">
+      <button v-for="oOne in BRUSHES" :key="oOne.id" type="button" class="chip" :aria-pressed="oDesk.brush.kind === oOne.id" @click="oDesk.brush.kind = oOne.id">{{ oOne.name }}</button>
       <span class="gap" />
-      <button type="button" :aria-pressed="oDesk.brush.veil" @click="oDesk.brush.veil = !oDesk.brush.veil">Ver lo oculto</button>
-      <button type="button" @click="setMask({ inverse: !(oLayer?.mask?.inverse ?? false) }, 'Invertir la máscara')">Invertir</button>
-      <button type="button" :disabled="!oLayer?.mask" @click="setMask(undefined, 'Quitar la máscara')">Quitar</button>
+      <button type="button" class="chip" :aria-pressed="oDesk.brush.veil" @click="oDesk.brush.veil = !oDesk.brush.veil">Ver lo oculto</button>
+      <button type="button" class="chip" @click="setMask({ inverse: !(oLayer?.mask?.inverse ?? false) }, 'Invertir la máscara')">Invertir</button>
+      <button type="button" class="chip" :disabled="!oLayer?.mask" @click="setMask(undefined, 'Quitar la máscara')">Quitar</button>
     </div>
     <p v-if="oDesk.brush.kind === 'ramp'" class="hint">{{ ramp }}</p>
     <div v-else class="line">
@@ -36,17 +36,5 @@ const BRUSHES = [{ id: 'hide', name: 'Ocultar' }, { id: 'show', name: 'Mostrar' 
 </template>
 
 <style scoped>
-.acts { align-items: center; gap: 6px; height: 50px; padding: 0 12px; }
-.acts button { flex: none; height: 40px; padding: 0 12px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
-.acts button:disabled { opacity: 0.35; }
-.acts [aria-pressed='true'] { background: var(--ink); color: #1a1a1a; }
-.gap { flex: none; width: 1px; height: 24px; margin: 0 4px; background: #555; }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line button { height: 44px; color: var(--ink-soft); font-size: 0.9375rem; font-weight: 500; }
-.line [aria-pressed='true'] { color: #fff; font-weight: 700; }
-.hint { display: flex; align-items: center; height: 44px; padding: 0 var(--edge); font-size: var(--t-small); line-height: 1.3; color: var(--ink-soft); }
-@media (min-width: 1000px) {
-  .line, .hint { padding: 0; }
-  .acts { flex-wrap: wrap; height: auto; padding: 4px 0; }
-}
+.hint { display: flex; align-items: center; height: 44px; padding-top: 0; padding-bottom: 0; }
 </style>

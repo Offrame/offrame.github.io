@@ -2,8 +2,7 @@
 /* What is heard in a collage with videos: nothing, one of them, or the sound of another one that is not seen. */
 import { computed, ref, watch } from 'vue'
 import { takeSound } from '../project/clips'
-import { heardIn, movingIn, secondsOf, type Sound } from '../project/model'
-import { clock } from '../ui/clock'
+import { heardIn, movingIn, type Sound } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import { meanwhile, say, sayError } from '../ui/notice'
 import { usePreview, useSession } from './desk'
@@ -32,7 +31,6 @@ async function bring([oChosen]: File[]): Promise<void> {
     sayError(oError)
   }
 }
-const bRepeats = computed(() => movingIn(doc.value).some(({ clip: oClip }) => secondsOf(doc.value) - oClip.seconds > 0.1))
 </script>
 
 <template>
@@ -41,7 +39,6 @@ const bRepeats = computed(() => movingIn(doc.value).some(({ clip: oClip }) => se
     <button v-for="oLayer in aClips" :key="oLayer.id" type="button" role="radio" :aria-checked="oHeard?.id === oLayer.id" @click="set({ kind: 'layer', layer: oLayer.id })"><span :style="{ backgroundImage: `url(${mThumbs[oLayer.picture] ?? ''})` }" />{{ oLayer.name }}</button>
     <label :class="{ on: oFile }"><input class="only-read" type="file" accept="video/*,audio/*" aria-label="Usar el sonido de otro vídeo" @change="bring(filesOf($event))" /><span><Icon :name="oFile ? 'sound' : 'plus'" :size="24" /></span>{{ oFile?.name ?? 'De otro vídeo' }}</label>
   </div>
-  <p>El collage dura {{ clock(secondsOf(doc)) }}, lo que el vídeo más largo{{ bRepeats ? '. Los más cortos se repiten' : '' }}.</p>
 </template>
 
 <style scoped>
@@ -51,9 +48,7 @@ span { flex: none; display: grid; place-items: center; width: 60px; height: 60px
 [aria-checked='true'], .on { color: #fff; font-weight: 700; }
 [aria-checked='true'] span, .on span { outline: 2.5px solid var(--accent); outline-offset: 2px; }
 label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
-p { padding: 6px var(--edge); font-size: var(--t-small); line-height: 1.35; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 @media (min-width: 1000px) {
   .tiles { flex-wrap: wrap; height: auto; padding: 4px 0; }
-  p { padding-left: 0; padding-right: 0; }
 }
 </style>

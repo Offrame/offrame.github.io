@@ -3,7 +3,8 @@
 import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
 import IconButton from './IconButton.vue'
 
-const { title } = defineProps<{ title: string }>()
+/** With `busy`, a touch outside by mistake does not throw away what is being done. */
+const { title, busy = false } = defineProps<{ title: string; busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const oDialog = useTemplateRef('dialog')
 onMounted(() => oDialog.value?.showModal())
@@ -11,7 +12,7 @@ onBeforeUnmount(() => oDialog.value?.close())
 </script>
 
 <template>
-  <dialog ref="dialog" :aria-label="title" @cancel.prevent="emit('close')" @click.self="emit('close')">
+  <dialog ref="dialog" :aria-label="title" @cancel.prevent="busy || emit('close')" @click.self="busy || emit('close')">
     <div class="body">
       <header>
         <h2>{{ title }}</h2>

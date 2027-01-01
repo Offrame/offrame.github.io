@@ -73,7 +73,7 @@ function touch(oDial: RoundDial, oEvent: Event): void {
 </template>
 
 <style scoped>
-.dials { display: flex; flex-direction: column; gap: 4px; }
+.dials { display: flex; flex-direction: column; }
 .dials .strip { gap: 4px; height: 84px; padding: 4px 14px 0; }
 .dials button { flex: none; width: 66px; display: flex; flex-direction: column; align-items: center; gap: 7px; }
 .dials .strip b { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; box-shadow: inset 0 0 0 1px #5c5c5c; color: #b0b0b0; font-size: 0.9375rem; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -84,11 +84,11 @@ function touch(oDial: RoundDial, oEvent: Event): void {
 .dials .colour { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3) !important; }
 .dials .held .colour { outline: 2px solid #fff; outline-offset: -5px; box-shadow: inset 0 0 0 5px #1e1e1e !important; }
 .dials .on { background: #f2f2f2; box-shadow: none !important; color: #1a1a1a !important; }
-.long { display: flex; height: 48px; align-items: center; padding: 0 14px; }
+.long { display: flex; height: 44px; align-items: center; padding: 0 14px; }
 .lines { display: grid; }
-.line { display: flex; align-items: center; gap: 12px; height: 42px; }
-.line > span { flex: none; width: 92px; }
-.line > b { flex: none; width: 42px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.line { height: 42px; }
+.line > span { width: 92px; color: inherit; font-size: inherit; }
+.line > b { width: 42px; font-weight: 700; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; }
 .acts button { display: grid; place-items: center; width: 42px; height: 40px; border-radius: var(--r-control); background: var(--well); }
 .acts [aria-pressed='true'] { background: var(--ink); color: #1a1a1a; }

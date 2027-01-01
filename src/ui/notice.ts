@@ -8,6 +8,22 @@ export function say(sText: string, bBad = false): void {
   Object.assign(notice, { text: sText, bad: bBad })
   iTimer = window.setTimeout(() => (notice.text = ''), bBad ? 6000 : 1600)
 }
+/** Something that cannot be guessed by looking, such as a gesture. It is said the first time it is of use, and never again. */
+const TOLD = 'offrame.told'
+export function once(sId: string, sText: string): void {
+  const aTold = (localStorage.getItem(TOLD) ?? '').split(' ')
+  if (aTold.includes(sId)) return
+  localStorage.setItem(TOLD, [...aTold, sId].join(' ').trim())
+  say(sText)
+  clearTimeout(iTimer)
+  const leave = (): void => {
+    if (notice.text === sText) notice.text = ''
+    removeEventListener('pointerdown', leave, true)
+  }
+  iTimer = window.setTimeout(leave, 6500)
+  // It is over the photo: with the next touch it has been read, or it was not wanted. Not with the one that brought it
+  window.setTimeout(() => addEventListener('pointerdown', leave, true), 900)
+}
 export const sayError = (oError: unknown): void => say(oError instanceof Error ? oError.message : String(oError), true)
 
 /** What is being waited for. It is there for as long as it takes, unless there is something to say. */

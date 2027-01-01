@@ -51,7 +51,7 @@ async function forget(): Promise<void> {
 
 <template>
   <div class="fonts">
-    <div role="tablist" class="strip groups">
+    <div role="tablist" class="strip tabs">
       <button v-for="oOne in [...FONTS, { id: OWN, name: 'Mías' }]" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === sGroup" @click="sGroup = oOne.id">{{ oOne.name }}</button>
     </div>
     <div ref="strip" class="strip grid" :class="{ many: oDesk.wide }">
@@ -63,18 +63,17 @@ async function forget(): Promise<void> {
 </template>
 
 <style scoped>
-.groups { gap: 18px; padding: 0 var(--edge); }
-.groups button { flex: none; height: 38px; color: var(--ink-soft); font-size: 0.9375rem; font-weight: 500; }
-.groups [aria-selected='true'] { color: #fff; font-weight: 700; }
-.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 46px); grid-auto-columns: max-content; gap: 6px; padding: 4px 14px; }
-.grid > * { min-width: 104px; padding: 0 14px; overflow: hidden; border-radius: var(--r-control); background: #333; font-size: 1.1875rem; line-height: 46px; text-align: center; white-space: nowrap; }
+.tabs { gap: 18px; }
+.tabs button { min-width: 40px; height: 38px; font-size: 0.9375rem; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 40px); grid-auto-columns: max-content; gap: 6px; padding: 2px 14px 4px; }
+.grid > * { min-width: 104px; padding: 0 14px; overflow: hidden; border-radius: var(--r-control); background: #333; font-size: 1.1875rem; line-height: 40px; text-align: center; white-space: nowrap; }
 .grid [aria-pressed='true'] { box-shadow: inset 0 0 0 2px #fff; }
 .add { display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
 .grid .add, .grid .bin { background: #2c2c2c; color: var(--accent-soft); font-size: 0.9375rem; font-weight: 600; }
 .add:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
 @media (min-width: 1000px) {
-  .groups { flex-wrap: wrap; gap: 0 14px; padding: 0; }
-  .groups button { height: 32px; }
+  .tabs { gap: 0 14px; }
+  .tabs button { height: 32px; }
   .grid.many { grid-auto-flow: row; grid-template: none / repeat(2, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-columns: auto; max-height: 260px; padding: 6px 0; overflow-y: auto; }
   .grid > * { min-width: 0; line-height: 44px; }
 }

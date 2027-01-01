@@ -57,6 +57,17 @@ def tap(*aPoints):
 
 
 # The machine that runs this before publishing draws without a graphics chip, and takes its time
+def still(look):
+    """A slow machine may still be making it finer: it is looked at when it no longer changes."""
+    oNow = look()
+    for _ in range(20):
+        time.sleep(0.5)
+        oWas, oNow = oNow, look()
+        if oWas.tobytes() == oNow.tobytes():
+            break
+    return oNow
+
+
 expect.set_options(timeout=40_000)
 with sync_playwright() as p:
     oBrowser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
@@ -74,7 +85,7 @@ with sync_playwright() as p:
             oPage.screenshot(path=SHOTS / f'{sName}.png')
 
     oPage.goto(PAGE)
-    expect(oPage.get_by_role('button', name='Privacidad y ajustes. Conexiones a otros sitios: 0')).to_be_visible()
+    expect(oPage.get_by_role('button', name='0 conexiones a otros sitios. Privacidad y ajustes')).to_be_visible()
     shot('1-menu')
 
     # Opening and adjusting
@@ -135,20 +146,20 @@ with sync_playwright() as p:
     oPage.wait_for_timeout(600)
     shot('2-filtros')
     look = lambda: Image.open(io.BytesIO(oPage.locator('.stage').screenshot())).convert('RGB')
-    oWith = look()
+    oWith = still(look)
     oPage.get_by_role('tab', name='Míos').click()
     oPage.get_by_role('button', name='Guardar', exact=True).click()
     oPage.get_by_label('Nombre del filtro').fill('Prueba')
     oPage.get_by_role('button', name='Guardar', exact=True).last.click()
     expect(oPage.get_by_role('button', name='Prueba')).to_be_visible()
     oPage.wait_for_timeout(2200)
-    fApart = sum(ImageStat.Stat(ImageChops.difference(oWith, look())).mean) / 3
+    fApart = sum(ImageStat.Stat(ImageChops.difference(oWith, still(look))).mean) / 3
     assert fApart < 0.3, f'Keeping a filter has changed the photo: {fApart}'
 
     # Cropping, which can be opened again
     oPage.get_by_role('button', name='Recortar').click()
     oPage.get_by_role('radio', name='4:5').click()
-    oPage.get_by_role('button', name='Enderezar').click()
+    oPage.get_by_role('tab', name='Enderezar').click()
     oPage.get_by_role('slider', name='Enderezar').fill('40')
     shot('2-recortar')
     oPage.get_by_role('button', name='Aplicar').click()
@@ -197,7 +208,7 @@ with sync_playwright() as p:
     expect(oPage.get_by_label('Palabras del texto')).to_be_focused()
     oPage.keyboard.type('Hola desde la cima')
     oPage.get_by_role('button', name='Listo').click()
-    expect(oPage.locator('.views')).to_have_count(1)
+    expect(oPage.locator('.text .tabs')).to_have_count(1)
     shot('3-texto')
     oPage.get_by_role('tab', name='Color').click()
     oPage.locator('.words button', has_text='cima').click()
@@ -248,7 +259,7 @@ with sync_playwright() as p:
         oDraw.get_by_role('radio', name=sBrush, exact=True).click()
         drag(fX - 120, fY + iDown, fX + 110, fY + iDown + 12)
     oDraw.get_by_role('tab', name='Goma').click()
-    expect(oDraw).to_contain_text('Borra de «Dibujo»')
+    expect(oDraw).to_contain_text('Borrar «Dibujo» entero')
     drag(fX, fY + 80, fX, fY + 170)
     oDraw.get_by_role('tab', name='Formas').click()
     drag(fX - 130, fY - 150, fX - 40, fY - 90)
@@ -346,12 +357,7 @@ with sync_playwright() as p:
     oPage.get_by_role('slider', name='Opacidad del grupo').fill('70')
     drag(fX, fY, fX + 12, fY + 8)
     shot('4-grupo')
-    # A slow machine may still be making it finer: it is looked at when it no longer changes
-    oWith = look()
-    for _ in range(20):
-        oBefore, oWith = oWith, look()
-        if oBefore.tobytes() == oWith.tobytes():
-            break
+    oWith = still(look)
     oPage.get_by_role('button', name='Fusionar').click()
     expect(oPage.get_by_role('button', name='Mezcla')).to_be_visible(timeout=60_000)
     # It is first seen as it comes out of its project, and then as fine as the screen can show it

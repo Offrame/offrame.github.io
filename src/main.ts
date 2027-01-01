@@ -6,6 +6,7 @@ import { watchVersions } from './lib/version'
 import { watchPicking } from './ui/picking'
 import './design/tokens.css'
 import './design/base.css'
+import './design/parts.css'
 
 watchNetwork()
 watchPicking()

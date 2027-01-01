@@ -5,13 +5,13 @@ import { computed, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 
 import { filterById } from '../engine/filters'
 import { isPlain } from '../engine/recipe'
 import { canJoin, docFrom, moveTile, tilesOf, type Tile } from '../project/groups'
-import { BLEND_TEXT, faceOf, KIND_TEXT, type Layer } from '../project/model'
+import { BLEND_TEXT, faceOf, isMoving, KIND_TEXT, type Layer } from '../project/model'
 import type { IconName } from '../ui/icons'
 import { useDesk, usePreview, useSession } from './desk'
 
 /** What is particular about a layer. When there is nothing, what kind it is. */
 export function detailOf(oOne: Layer): string {
-  const sKind = oOne.kind === 'adjust' && oOne.cover ? 'Censura' : KIND_TEXT[oOne.kind]
+  const sKind = oOne.kind === 'adjust' && oOne.cover ? 'Censura' : isMoving(oOne) ? 'Vídeo' : KIND_TEXT[oOne.kind]
   const aWords = [oOne.blend !== 'normal' && BLEND_TEXT[oOne.blend], oOne.opacity < 100 && `${oOne.opacity} %`, oOne.filter && (oOne.filter.own?.name ?? filterById(oOne.filter.id)?.name), oOne.mask && !(oOne.kind === 'adjust' && oOne.cover) && 'con máscara', (oOne.kind === 'photo' || oOne.kind === 'sticker') && !isPlain(oOne.recipe) && 'ajustada'].filter(Boolean)
   return aWords.length ? aWords.join(', ') : oOne.name.startsWith(sKind) ? '' : sKind
 }

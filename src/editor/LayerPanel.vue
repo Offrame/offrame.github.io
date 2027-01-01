@@ -260,7 +260,7 @@ const aActs = computed((): Act[] => {
     <template v-else-if="oDesk.layerView === 'blend'">
       <header><h2>Mezcla</h2><span class="whom">{{ oLayer.name }}</span><button type="button" class="done" @click="oDesk.layerView = 'list'">Listo</button></header>
       <div class="strip chips" role="radiogroup" aria-label="Modo de mezcla">
-        <button v-for="oOne in BLEND_LIST" :key="oOne.id" type="button" role="radio" :aria-checked="oOne.id === oLayer.blend" @click="setBlend(oOne.id)">{{ oOne.name }}</button>
+        <button v-for="oOne in BLEND_LIST" :key="oOne.id" type="button" class="chip" role="radio" :aria-checked="oOne.id === oLayer.blend" @click="setBlend(oOne.id)">{{ oOne.name }}</button>
       </div>
       <div class="line place">
         <span>Opacidad</span>
@@ -272,13 +272,13 @@ const aActs = computed((): Act[] => {
     <template v-else-if="oDesk.layerView === 'place' && place">
       <header><h2>Colocar</h2><span class="whom">{{ oLayer.name }}</span><button type="button" class="done" @click="oDesk.layerView = 'list'">Listo</button></header>
       <div class="strip chips">
-        <button v-for="oOne in SIDES" :key="oOne.id" type="button" :aria-pressed="sSide === oOne.id" @click="sSide = oOne.id">{{ oOne.name }}</button>
+        <button v-for="oOne in SIDES" :key="oOne.id" type="button" class="chip" :aria-pressed="sSide === oOne.id" @click="sSide = oOne.id">{{ oOne.name }}</button>
         <span class="gap" />
-        <button type="button" @click="setPlace({ x: 0.5, y: 0.5 }, 'Centrar')">Centrar</button>
-        <button type="button" @click="whole">Encajar</button>
-        <button type="button" @click="fill">Llenar</button>
-        <button type="button" @click="setPlace({ flipX: !place.flipX }, 'Voltear')">Espejo</button>
-        <button type="button" @click="setPlace({ flipY: !place.flipY }, 'Voltear')">Boca abajo</button>
+        <button type="button" class="chip" @click="setPlace({ x: 0.5, y: 0.5 }, 'Centrar')">Centrar</button>
+        <button type="button" class="chip" @click="whole">Encajar</button>
+        <button type="button" class="chip" @click="fill">Llenar</button>
+        <button type="button" class="chip" @click="setPlace({ flipX: !place.flipX }, 'Voltear')">Espejo</button>
+        <button type="button" class="chip" @click="setPlace({ flipY: !place.flipY }, 'Voltear')">Boca abajo</button>
       </div>
       <div class="line place">
         <template v-if="sSide === 'size'">
@@ -312,10 +312,9 @@ header button, .add { display: flex; align-items: center; gap: 4px; height: 44px
 .apart, .done { color: var(--accent-soft); }
 .whom { margin-right: auto; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); color: var(--ink-soft); }
 header:has(.whom) h2 { margin: 0; }
-.line { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 var(--edge) 0 8px; }
+.line { gap: 10px; padding-left: 8px; }
 .line > :deep(.icon) + .icon { margin-left: -8px; }
-.line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
-.line > b { flex: none; min-width: 30px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.line > b { min-width: 30px; font-weight: 700; }
 .lit { color: var(--accent-soft); }
 .place { padding-left: var(--edge); }
 /* As in the bar of tools: each thing with its drawing and its name, and all of them in sight */
@@ -334,11 +333,6 @@ header:has(.whom) h2 { margin: 0; }
 .gather button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 46px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 650; }
 .gather .yes { background: #f2f2f2; color: #1a1a1a; }
 .gather button:disabled { opacity: 0.4; }
-.chips { align-items: center; gap: 6px; height: 50px; padding: 0 12px; }
-.chips button { flex: none; height: 40px; padding: 0 12px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
-.chips button:disabled { opacity: 0.35; }
-.chips [aria-pressed='true'], .chips [aria-checked='true'] { background: var(--ink); color: #1a1a1a; }
-.gap { flex: none; width: 1px; height: 24px; margin: 0 4px; background: #555; }
 .naming { display: flex; gap: 8px; margin-top: 4px; }
 .naming input { flex: 1; min-width: 0; height: 52px; padding: 0 14px; border: 0; border-radius: var(--r-control); background: #1a1a1a; }
 .naming button { padding: 0 20px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-weight: 700; }
@@ -348,6 +342,5 @@ header:has(.whom) h2 { margin: 0; }
   .acts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; height: auto; padding: 4px 0; }
   .acts > * { height: 56px; }
   .acts > :hover:not(:disabled) { background: var(--well); }
-  .chips { flex-wrap: wrap; height: auto; padding: 4px 0; }
 }
 </style>

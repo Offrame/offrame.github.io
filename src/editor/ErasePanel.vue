@@ -40,7 +40,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="erase" aria-label="Borrador">
-    <div class="ways" role="tablist">
+    <div class="strip tabs" role="tablist">
       <button v-for="oOne in WAYS" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oErase.way" @click="oErase.way = oOne.id">{{ oOne.name }}</button>
     </div>
     <div class="line"><span>Tamaño</span><Ruler label="Tamaño del pincel" :value="oErase.size" :min="6" :max="160" :rest="40" @change="oErase.size = $event" /></div>
@@ -48,29 +48,24 @@ onBeforeUnmount(() => {
     <p class="hint">
       <template v-if="!oPhoto && movingIn(oSession.doc.value).length">El borrador es para fotos. Toca una para arreglarla.</template>
       <template v-else-if="!oPhoto">La foto está oculta. Enséñala en Capas para poder arreglarla.</template>
-      <template v-else-if="oErase.way === 'fill'">Pinta encima de lo que sobra, o rodéalo. Se rellena copiando lo que hay alrededor, sin IA: en cielo, pared, suelo o agua queda mejor que entre cosas muy distintas.</template>
+      <template v-else-if="oErase.way === 'fill'">Pinta encima de lo que sobra, o rodéalo.</template>
       <template v-else-if="!oErase.origin">Toca en la foto el sitio del que quieres copiar.</template>
       <template v-else>Pinta donde quieras ponerlo. La cruz marca de dónde sale.</template>
     </p>
-    <div class="strip acts">
-      <button v-if="oErase.way === 'fill' && bAgain" type="button" class="main" :disabled="oErase.busy" @click="again">Probar otro relleno</button>
-      <button v-if="oErase.way === 'clone' && oErase.origin" type="button" @click="forgetOrigin">Copiar de otro sitio</button>
-      <button v-if="oPhoto?.fixes?.length" type="button" :disabled="oErase.busy" @click="restore">Quitar todos los arreglos</button>
+    <div class="strip chips acts">
+      <button v-if="oErase.way === 'fill' && bAgain" type="button" class="chip on" :disabled="oErase.busy" @click="again">Probar otro relleno</button>
+      <button v-if="oErase.way === 'clone' && oErase.origin" type="button" class="chip" @click="forgetOrigin">Copiar de otro sitio</button>
+      <button v-if="oPhoto?.fixes?.length" type="button" class="chip" :disabled="oErase.busy" @click="restore">Quitar todos los arreglos</button>
     </div>
   </section>
 </template>
 
 <style scoped>
-.erase { display: flex; flex-direction: column; min-height: 228px; }
-.ways { display: flex; gap: 26px; padding: 0 var(--edge); }
-.ways button { height: 44px; color: #b0b0b0; font-weight: 500; }
-.ways [aria-selected='true'] { color: #fff; font-weight: 700; }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line span { flex: none; width: 70px; color: var(--ink-soft); font-size: 0.9375rem; }
-.hint { max-width: 56ch; padding: 6px var(--edge); font-size: var(--t-small); line-height: 1.35; color: var(--ink-soft); }
-.acts { flex: none; align-items: center; gap: 8px; height: 50px; margin-top: auto; padding: 0 14px 6px; }
-.acts button { flex: none; height: 40px; padding: 0 14px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; }
-.acts .main { background: var(--ink); color: #1a1a1a; }
-.acts button:disabled { opacity: 0.4; }
-@media (min-width: 1000px) { .erase { min-height: 0; } .ways, .line, .hint, .acts { padding-left: 0; padding-right: 0; } .acts { height: auto; flex-wrap: wrap; } }
+.erase { display: flex; flex-direction: column; min-height: 172px; }
+.line > span { width: 70px; }
+.line + .line { margin-top: -6px; }
+.hint { padding-top: 2px; }
+.acts { margin-top: auto; }
+.acts:empty { display: none; }
+@media (min-width: 1000px) { .erase { min-height: 0; } }
 </style>

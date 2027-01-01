@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import type { Box, Spot } from '../engine/recipe'
 import { cropDoc, fitCrop, frameOf, fromFlat, pullFrame, type Crop } from '../project/crop'
 import { useDesk, usePreview, useSession } from './desk'
+import { calm } from '../ui/calm'
 
 const oSession = useSession()
 const oDesk = useDesk()
@@ -36,7 +37,7 @@ function settle(bSmooth: boolean): void {
   cancelAnimationFrame(iMoving)
   const oFrom = oView.value
   const oTo = wanted()
-  if (!bSmooth || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!bSmooth || calm()) {
     oView.value = oTo
     return paint()
   }

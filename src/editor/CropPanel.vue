@@ -43,12 +43,12 @@ const bChanged = computed(() => !isSameCrop(oSession.doc.value, oShown.value))
       <button type="button" class="act" aria-label="Girar un cuarto de vuelta" @click="turn"><Icon name="turn" :size="21" /></button>
       <button type="button" class="yes" @click="emit('done', true)">Aplicar</button>
     </header>
-    <div class="strip sides">
-      <button v-for="oOne in bPhoto ? SIDES : SIDES.slice(0, 2)" :key="oOne.id" type="button" :aria-pressed="oOne.id === sSide" @click="sSide = oOne.id">{{ oOne.name }}</button>
-      <button v-if="bChanged" type="button" class="reset" @click="oDesk.crop = startCrop(oSession.doc.value)">Restablecer</button>
+    <div class="strip tabs">
+      <div role="tablist"><button v-for="oOne in bPhoto ? SIDES : SIDES.slice(0, 2)" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === sSide" @click="sSide = oOne.id">{{ oOne.name }}</button></div>
+      <button v-if="bChanged" type="button" class="lead reset" @click="oDesk.crop = startCrop(oSession.doc.value)">Restablecer</button>
     </div>
-    <div v-if="sSide === 'ratio'" class="strip ratios" role="radiogroup" aria-label="Proporción">
-      <button v-for="oOne in RATIOS" :key="oOne.name" type="button" role="radio" :aria-checked="isRatio(oOne.ratio)" @click="oDesk.crop = shapeCrop(oSession.doc.value, oShown, oOne.ratio)">{{ oOne.name }}</button>
+    <div v-if="sSide === 'ratio'" class="strip chips" role="radiogroup" aria-label="Proporción">
+      <button v-for="oOne in RATIOS" :key="oOne.name" type="button" role="radio" class="chip" :aria-checked="isRatio(oOne.ratio)" @click="oDesk.crop = shapeCrop(oSession.doc.value, oShown, oOne.ratio)">{{ oOne.name }}</button>
     </div>
     <div v-else class="line">
       <b>{{ sValue }}</b>
@@ -61,17 +61,13 @@ const bChanged = computed(() => !isSameCrop(oSession.doc.value, oShown.value))
 .crop { display: flex; flex-direction: column; }
 header { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--edge); }
 header button { min-width: 76px; height: 44px; text-align: left; font-weight: 600; color: var(--ink-soft); }
-header p { font-size: var(--t-small); font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+header p { min-width: 92px; font-size: var(--t-small); text-align: center; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
 header .act { display: grid; place-items: center; min-width: 44px; color: #fff; }
-header p { min-width: 92px; text-align: center; }
 header .yes { text-align: right; color: var(--accent-soft); font-weight: 700; }
-.sides, .ratios { align-items: center; gap: 2px; height: 44px; padding: 0 12px; }
-.sides button, .ratios button { flex: none; display: flex; align-items: center; height: 44px; padding: 0 7px; color: var(--ink-soft); font-size: 0.9rem; font-weight: 500; }
-.sides [aria-pressed='true'] { color: #fff; font-weight: 700; }
-.sides .reset { margin-left: auto; color: var(--accent-soft); font-weight: 600; }
-.ratios button { height: 36px; padding: 0 12px; border-radius: var(--r-control); color: #e2e2e2; font-variant-numeric: tabular-nums; }
-.ratios [aria-checked='true'] { background: var(--ink); color: #1a1a1a; font-weight: 700; }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line b { flex: none; width: 52px; font-variant-numeric: tabular-nums; }
-@media (min-width: 1000px) { header button { min-width: 64px; } header .act { min-width: 40px; } header, .line, .sides, .ratios { padding: 0; } .sides, .ratios { flex-wrap: wrap; height: auto; } }
+.reset { margin-left: auto; }
+.chips { gap: 2px; }
+.chip { min-width: 46px; padding: 0 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.chip:not([aria-checked='true']) { background: none; color: #e2e2e2; }
+.line b { width: 52px; text-align: left; }
+@media (min-width: 1000px) { header { padding: 0; } header button { min-width: 64px; } header .act { min-width: 40px; } }
 </style>

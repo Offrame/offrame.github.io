@@ -1,0 +1,38 @@
+/* What the panels of the editor are made of, and nothing else of the app. On the phone almost all of them are as high as each other, 172 points, so
+   that going from one tool to another does not move the photo: 44 for the tabs and 128 for what there is in each one. */
+
+/* Words that take to other views of the same tool */
+:where(.panel) .tabs { flex: none; gap: 22px; padding: 0 var(--edge); }
+:where(.panel) .tabs button { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; color: var(--ink-dim); font-weight: 500; }
+:where(.panel) .tabs [aria-selected='true'], :where(.panel) .tabs [aria-checked='true'] { color: #fff; font-weight: 700; }
+:where(.panel) .tabs .lead { color: var(--accent-soft); font-weight: 600; }
+
+/* The tabs themselves, when there is something else beside them */
+:where(.panel) .tabs [role='tablist'] { display: contents; }
+
+/* What is pressed or chosen. It is seen 38 high, and the finger finds it in the whole of its row */
+:where(.panel) .chips { display: flex; flex: none; align-items: center; gap: 6px; height: 44px; padding: 0 14px; }
+:where(.panel) .chip { position: relative; flex: none; display: flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 14px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+:where(.panel) .chip::after { content: ''; position: absolute; inset: -3px 0; }
+:where(.panel) .chip[aria-checked='true'], :where(.panel) .chip[aria-pressed='true'], :where(.panel) .chip.on { background: var(--ink); color: #1a1a1a; }
+:where(.panel) .chip:disabled { opacity: 0.38; }
+:where(.panel) .chip:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
+:where(.panel) .chip.icon { padding: 0 9px; }
+:where(.panel) .chip.quiet { background: none; padding: 0 8px; color: var(--accent-soft); }
+:where(.panel) .chips .gap { flex: none; width: 1px; height: 24px; margin: 0 4px; background: #555; }
+
+/* A control with its name and, if it says anything, its value */
+:where(.panel) .line { display: flex; flex: none; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
+:where(.panel) .line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
+:where(.panel) .line > b { flex: none; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+:where(.panel) .line > button { height: 44px; color: var(--ink-soft); font-size: 0.9375rem; font-weight: 500; }
+:where(.panel) .line > button[aria-pressed='true'] { color: #fff; font-weight: 700; }
+
+:where(.panel) .hint { max-width: 56ch; padding: 6px var(--edge); font-size: var(--t-small); line-height: 1.35; color: var(--ink-soft); }
+
+@media (min-width: 1000px) {
+  :where(.panel) .tabs, :where(.panel) .line, :where(.panel) .hint { padding-left: 0; padding-right: 0; }
+  :where(.panel) .tabs { flex-wrap: wrap; gap: 0 16px; }
+  :where(.panel) .tabs button { height: 36px; }
+  :where(.panel) .chips { flex-wrap: wrap; height: auto; padding: 4px 0; }
+}

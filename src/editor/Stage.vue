@@ -18,6 +18,7 @@ import { fillCell, filesOf } from './sharing'
 import { Preview } from './preview'
 import type { Grid } from './live'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
+import { calm } from '../ui/calm'
 import { MEDIA_TYPES } from '../ui/picking'
 
 const { original = false } = defineProps<{ original?: boolean }>()
@@ -37,7 +38,6 @@ const oGuides = ref<Guides>({})
 const oTip = reactive({ x: 0, y: 0, seen: false })
 const oRamp = ref<{ a: Spot; b: Spot } | null>(null)
 
-const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
 const layer = computed(() => oSession.layer.value)
 const bMask = computed(() => !!layer.value && isMasking(oDesk, layer.value))
 const bDraw = computed(() => isDrawing(oDesk))

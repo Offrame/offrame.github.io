@@ -115,7 +115,7 @@ async function forget(): Promise<void> {
 
 <template>
   <section class="filters" aria-label="Filtros">
-    <div role="tablist" class="strip groups">
+    <div role="tablist" class="strip tabs groups">
       <button v-for="oOne in [...FILTERS, { id: OWN, name: 'Míos' }]" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === sGroup" @click="sGroup = oOne.id">{{ oOne.name }}</button>
     </div>
     <div ref="strip" class="strip options" :class="{ many: oDesk.wide }">
@@ -130,7 +130,7 @@ async function forget(): Promise<void> {
         <button v-if="sGroup === OWN && ownFilters.some(({ id }) => id === oWorn?.id)" type="button" class="forget" @click="forget">Borrar</button>
       </template>
       <p v-else-if="sGroup === OWN">Guarda lo que le has hecho a esta foto para usarlo en otras.</p>
-      <ToAll what="filter" />
+      <ToAll what="filter" class="all" />
     </div>
     <Dialog v-if="bNaming" title="Guardar como filtro" @close="bNaming = false">
       <p class="about">Guarda el filtro y los ajustes de esta capa. Se queda cifrado en este dispositivo.</p>
@@ -144,9 +144,7 @@ async function forget(): Promise<void> {
 
 <style scoped>
 .filters { display: flex; flex-direction: column; }
-.groups { gap: 20px; padding: 0 var(--edge); }
-.groups button { flex: none; height: 44px; color: var(--ink-soft); font-weight: 500; }
-.groups [aria-selected='true'] { color: #fff; font-weight: 700; }
+.groups button { min-width: 40px; }
 .options { gap: 4px; padding: 4px 14px 0; height: 84px; }
 .options button { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .options button > span:last-child { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 0.75rem; font-stretch: 84%; color: #c8c8c8; }
@@ -155,9 +153,6 @@ async function forget(): Promise<void> {
 .new { color: var(--accent-soft); }
 [aria-pressed='true'] .frame { outline: 2px solid #fff; outline-offset: 2px; }
 .options [aria-pressed='true'] > span:last-child { color: #fff; font-weight: 700; }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
-.line b { flex: none; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
 .line p { font-size: var(--t-small); color: var(--ink-soft); }
 .all { margin-left: auto; }
 .forget { height: 44px; color: var(--accent-soft); font-weight: 600; }
@@ -166,10 +161,8 @@ form { display: flex; gap: 8px; margin-top: 4px; }
 form input { flex: 1; min-width: 0; height: 52px; padding: 0 14px; border: 0; border-radius: var(--r-control); background: #1a1a1a; }
 form button { padding: 0 20px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 @media (min-width: 1000px) {
-  .groups { gap: 12px 16px; flex-wrap: wrap; padding: 0; }
   .groups button { height: 32px; font-size: 0.9375rem; }
   .options.many { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 4px; height: auto; max-height: 300px; margin-top: 8px; padding: 4px 0; overflow-y: auto; }
   .options.many button { width: auto; }
-  .line { padding: 0; }
 }
 </style>

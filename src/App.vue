@@ -18,6 +18,7 @@ import MenuScreen from './screens/MenuScreen.vue'
 import PrivacyScreen from './screens/PrivacyScreen.vue'
 import ProjectsScreen from './screens/ProjectsScreen.vue'
 import TemplatesScreen from './screens/TemplatesScreen.vue'
+import { calm } from './ui/calm'
 import { notice, say, sayError, waited } from './ui/notice'
 
 type Screen = 'menu' | 'projects' | 'templates' | 'privacy' | 'lab' | 'editor'
@@ -39,7 +40,7 @@ function go(sTo: Screen): void {
     await nextTick()
     scrollTo(0, 0)
   }
-  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(change)
+  if (document.startViewTransition && !calm()) document.startViewTransition(change)
   else void change()
 }
 async function open(work: () => Promise<Session>): Promise<void> {
@@ -105,6 +106,8 @@ onMounted(() => {
 .notice { position: fixed; z-index: 10; left: 50%; top: calc(env(safe-area-inset-top) + 62px); width: max-content; max-width: calc(100vw - 32px); transform: translateX(-50%); padding: 10px 16px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.9); color: #fff; font-size: var(--t-small); font-weight: 600; pointer-events: none; }
 .notice.low { top: auto; bottom: calc(env(safe-area-inset-bottom) + 24px); }
 .notice.bad { background: #7d1d17; }
+/* Over the photo, and not over the panel that is beside it */
+@media (min-width: 1000px) { .notice:not(.low) { left: calc(50% - 136px); max-width: min(620px, calc(100vw - 480px)); } }
 .notice-enter-active, .notice-leave-active { transition: opacity var(--quick); }
 .notice-enter-from, .notice-leave-to { opacity: 0; }
 </style>

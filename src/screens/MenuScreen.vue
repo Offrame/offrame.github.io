@@ -61,7 +61,7 @@ function drop(oEvent: DragEvent): void {
   <main @drop.prevent="drop">
     <header>
       <h1>{{ APP_NAME }}</h1>
-      <button type="button" class="net" :class="{ leak: network.outside }" :aria-label="`Privacidad y ajustes. Conexiones a otros sitios: ${network.outside}`" @click="emit('go', 'privacy')">
+      <button type="button" class="net" :class="{ leak: network.outside }" :aria-label="`${network.outside === 1 ? '1 conexión' : `${network.outside} conexiones`} a otros sitios. Privacidad y ajustes`" @click="emit('go', 'privacy')">
         <Icon :name="network.outside ? 'alert' : 'shield'" :size="20" />{{ network.outside === 1 ? '1 conexión' : `${network.outside} conexiones` }}
       </button>
     </header>

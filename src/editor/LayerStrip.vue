@@ -2,6 +2,7 @@
 /* The layers in a row, the one in front first. Each one shows what it has, and it is taken to another place by holding it. */
 import { computed, nextTick, onMounted, watch } from 'vue'
 import Icon from '../ui/Icon.vue'
+import { calm } from '../ui/calm'
 import { useDesk, useSession } from './desk'
 import { iconOf, sayOf, useShelf } from './shelf'
 
@@ -14,7 +15,7 @@ const oLifted = computed(() => tiles.value.find(({ key: sKey }) => sKey === held
 
 const see = async (): Promise<void> => {
   await nextTick()
-  shelf.value?.querySelector('[data-on]')?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' })
+  shelf.value?.querySelector('[data-on]')?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: calm() ? 'auto' : 'smooth' })
 }
 onMounted(see)
 watch([oSession.selected, () => oDesk.unfolded], see)

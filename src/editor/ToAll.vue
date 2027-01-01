@@ -20,10 +20,10 @@ function share(): void {
 </script>
 
 <template>
-  <button v-if="oPhoto" type="button" class="all" :disabled="bSame" @click="share">En todas</button>
+  <button v-if="oPhoto" type="button" class="chip" :disabled="bSame" @click="share">En todas</button>
 </template>
 
 <style scoped>
-.all { flex: none; height: 34px; padding: 0 12px; border-radius: var(--r-control); background: var(--well); color: #fff; font-size: var(--t-small); font-weight: 600; white-space: nowrap; }
-.all:disabled { opacity: 0.4; }
+.chip { height: 36px; padding: 0 12px; font-size: var(--t-small); }
+.chip::after { inset: -4px 0; }
 </style>

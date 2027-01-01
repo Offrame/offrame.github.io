@@ -27,6 +27,11 @@ function putAgain(oOne: Trimmed): void {
   oSession.selected.value = oNew.id
 }
 
+/** Back to where the next one comes from. */
+function letGo(): void {
+  oSession.selected.value = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
+}
+
 function dress(oChange: Dress, sLabel: string, sJoin = ''): void {
   const oOne = oSticker.value
   if (!oOne) return
@@ -64,42 +69,40 @@ function act(sId: string): void {
 
 <template>
   <section class="stickers" aria-label="Stickers">
-    <div class="strip from">
-      <button type="button" class="cut" @click="emit('cut', null)"><Icon name="sticker" :size="19" />Recortar esta foto</button>
-      <label class="cut"><input class="only-read" type="file" :accept="PHOTO_TYPES" @change="pick($event, (aFiles) => emit('cut', aFiles[0]))" />Otra foto</label>
-      <label class="cut"><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple @change="pick($event, (aFiles) => emit('photos', aFiles))" />Sin recortar</label>
-    </div>
     <template v-if="oSticker">
-      <div class="strip chips" role="radiogroup" aria-label="Alrededor">
-        <button v-for="oOne in DRESSES" :key="oOne.id" type="button" role="radio" :aria-checked="isDress(oOne.dress)" @click="dress(oOne.dress, `Sticker: ${oOne.name.toLowerCase()}`)">{{ oOne.name }}</button>
+      <div class="strip tabs">
+        <button type="button" class="lead" @click="letGo"><Icon name="plus" :size="18" />Otro</button>
+        <div role="radiogroup" aria-label="Alrededor" class="same"><button v-for="oOne in DRESSES" :key="oOne.id" type="button" role="radio" :aria-checked="isDress(oOne.dress)" @click="dress(oOne.dress, `Sticker: ${oOne.name.toLowerCase()}`)">{{ oOne.name }}</button></div>
       </div>
       <Dials shelf="sticker" :dials="aDials" @change="set" @colour="set" @act="act" @done="oSession.settle()" />
     </template>
     <template v-else>
-      <div v-if="oDesk.tray.length" class="strip tray" aria-label="Recortes">
-        <button v-for="(oOne, i) in oDesk.tray" :key="oOne.cut" type="button" :aria-label="`Poner el recorte ${i + 1}`" @click="putAgain(oOne)"><img :src="oOne.thumb" alt="" /></button>
+      <div class="strip chips from">
+        <button type="button" class="chip on" @click="emit('cut', null)"><Icon name="sticker" :size="19" />Recortar esta foto</button>
+        <label class="chip"><input class="only-read" type="file" :accept="PHOTO_TYPES" @change="pick($event, (aFiles) => emit('cut', aFiles[0]))" />Otra foto</label>
+        <label class="chip"><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple @change="pick($event, (aFiles) => emit('photos', aFiles))" />Sin recortar</label>
       </div>
-      <p class="hint">{{ oDesk.tray.length ? 'Tus recortes de ahora. Se borran al cerrar el proyecto; los que pongas en la foto se quedan en ella.' : 'Recorta algo de una foto y ponlo encima como una pegatina. Se busca el borde sin IA, dentro de tu dispositivo.' }}</p>
+      <template v-if="oDesk.tray.length">
+        <div class="strip tray" aria-label="Recortes">
+          <button v-for="(oOne, i) in oDesk.tray" :key="oOne.cut" type="button" :aria-label="`Poner el recorte ${i + 1}`" @click="putAgain(oOne)"><img :src="oOne.thumb" alt="" /></button>
+        </div>
+        <p class="hint">Estos recortes se borran al cerrar el proyecto.</p>
+      </template>
+      <p v-else class="hint">Recorta algo de una foto y ponlo encima como una pegatina.</p>
     </template>
   </section>
 </template>
 
 <style scoped>
-.stickers { display: flex; flex-direction: column; min-height: 228px; }
-.from { flex: none; gap: 8px; padding: 6px 14px; }
-.cut { flex: none; display: flex; align-items: center; gap: 7px; height: 42px; padding: 0 13px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
-.cut:first-child { background: var(--ink); color: #1a1a1a; font-weight: 700; }
-.cut:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
-.chips { flex: none; align-items: center; gap: 20px; height: 38px; padding: 0 var(--edge); }
-.chips button { flex: none; height: 38px; color: #b0b0b0; font-size: 0.9375rem; font-weight: 500; }
-.chips [aria-checked='true'] { color: #fff; font-weight: 700; }
-.tray { flex: none; gap: 8px; height: 96px; padding: 8px 14px; }
+.same { display: contents; }
+.stickers { display: flex; flex-direction: column; min-height: 172px; }
+.from { height: 52px; padding-top: 4px; }
+.tray { flex: none; gap: 8px; height: 88px; padding: 4px 14px; }
 .tray button { flex: none; display: grid; place-items: center; width: 80px; height: 80px; border-radius: var(--r-control); background: #454545; }
 .tray img { max-width: 68px; max-height: 68px; }
-.hint { max-width: 52ch; padding: 8px var(--edge); font-size: var(--t-small); line-height: 1.4; color: var(--ink-soft); }
 @media (min-width: 1000px) {
   .stickers { min-height: 0; }
-  .from, .tray { flex-wrap: wrap; height: auto; padding: 8px 0; }
-  .chips, .hint { padding-left: 0; padding-right: 0; }
+  .from { height: auto; padding: 0 0 4px; }
+  .tray { flex-wrap: wrap; height: auto; padding: 8px 0; }
 }
 </style>

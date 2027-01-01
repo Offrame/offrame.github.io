@@ -358,11 +358,12 @@ onBeforeUnmount(() => {
 .editor { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--ground); color: var(--ink); line-height: 1.25; overflow: hidden; }
 header { display: flex; align-items: center; gap: 2px; flex: none; height: 52px; padding: 0 12px 0 6px; }
 .title { display: none; }
-.export { margin-left: auto; height: 40px; padding: 0 18px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-size: 0.9375rem; font-weight: 700; }
+.export { position: relative; margin-left: auto; height: 40px; padding: 0 18px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-size: 0.9375rem; font-weight: 700; }
+.export::after { content: ''; position: absolute; inset: -6px 0; }
 .unsaved { flex: none; padding: 8px var(--edge); background: #5a1f1b; font-size: var(--t-small); }
 .unsaved button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .panel { flex: none; min-height: 132px; }
-.later { display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 132px; padding: 0 var(--edge); }
+.later { display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 172px; padding: 0 var(--edge); }
 .later h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-body); font-weight: 700; }
 .later p { max-width: 46ch; font-size: 0.9375rem; line-height: 1.4; color: var(--ink-soft); }
 nav { display: flex; flex: none; padding: 4px 6px 0; border-top: 1px solid var(--line); }
@@ -371,13 +372,24 @@ nav span { font-size: 0.75rem; font-stretch: 76%; font-weight: 500; white-space:
 nav .shut { color: #8d8d8d; }
 nav [aria-pressed='true'] { color: #fff; }
 nav [aria-pressed='true'] span { font-weight: 700; }
-.pull { position: absolute; z-index: 2; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 14px 0 11px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); color: #fff; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+.pull { position: absolute; z-index: 2; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 14px 0 11px; border-radius: var(--r-control); background: rgb(52 52 52 / 0.92); color: #fff; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
 .play { right: auto; left: 10px; }
 .play :deep(svg) { fill: currentColor; }
 .pull[aria-pressed='true'] { background: #f2f2f2; color: #1a1a1a; }
 .flag { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); font-size: var(--t-small); font-weight: 600; pointer-events: none; }
 .drop { position: absolute; inset: 12px; display: grid; place-items: center; border: 2px dashed var(--accent); background: rgb(30 30 30 / 0.8); font-weight: 650; pointer-events: none; }
 
+/* A phone lying down: what was above and below goes to the sides */
+@media (max-width: 999px) and (max-height: 520px) {
+  .editor { display: grid; grid-template: 46px auto minmax(0, 1fr) / 70px minmax(0, 1fr) 372px; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  .bare { grid-template-columns: 70px minmax(0, 1fr) 0; }
+  header { grid-column: 1 / -1; height: 46px; }
+  .unsaved { grid-column: 1 / -1; }
+  nav { grid-area: 3 / 1; flex-direction: column; padding: 0 2px; border: 0; overflow-y: auto; scrollbar-width: none; }
+  nav button { flex: none; height: 54px; }
+  .stage { grid-area: 3 / 2; }
+  .panel { grid-area: 3 / 3; min-height: 0; overflow-y: auto; }
+}
 @media (min-width: 1000px) {
   .editor { display: grid; grid-template: auto auto minmax(0, 1fr) / 88px minmax(0, 1fr) 360px; }
   .bare { grid-template-columns: 88px minmax(0, 1fr) 0; }

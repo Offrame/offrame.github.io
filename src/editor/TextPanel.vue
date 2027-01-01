@@ -11,6 +11,7 @@ import { lettersAt, wear, wordsOf, type Stretch } from '../text/spans'
 import { BACKING, BASE, colourOf, DEPTH, GLOW, SHADOW, type Align, type Fill, type Letters, type TextBody, type TextStyle } from '../text/style'
 import Dialog from '../ui/Dialog.vue'
 import Icon from '../ui/Icon.vue'
+import { calm } from '../ui/calm'
 import { meanwhile, opening, say, sayError } from '../ui/notice'
 import Ruler from '../ui/Ruler.vue'
 import BrushTools from './BrushTools.vue'
@@ -57,7 +58,7 @@ function choose(oWord: Stretch): void {
 watch([() => oText.value?.id, () => oText.value?.text.words], () => (oDesk.words = []))
 // The one that is chosen is always whole in sight
 const oViews = useTemplateRef('views')
-watch([() => oDesk.textView, () => !oText.value], () => void nextTick(() => oViews.value?.querySelector('[aria-selected=true]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })), { immediate: true })
+watch([() => oDesk.textView, () => !oText.value], () => void nextTick(() => oViews.value?.querySelector('[aria-selected=true]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: calm() ? 'auto' : 'smooth' })), { immediate: true })
 const oLetters = computed<Letters>(() => (oText.value ? lettersAt(oText.value.text, aWhere.value[0]) : BASE))
 const setLetters = (oOwn: Partial<Letters>, sLabel: string, sJoin = ''): void => {
   const aNow = aWhere.value
@@ -274,9 +275,9 @@ function setGap(sId: string, fValue: number): void {
     </template>
 
     <template v-else>
-      <div ref="views" class="strip views" role="tablist">
-        <button type="button" class="write" @click="oDesk.write?.()"><Icon name="write" :size="18" />Escribir</button>
-        <button v-for="oOne in TEXT_VIEWS" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oDesk.textView" @click="oDesk.textView = oOne.id">{{ oOne.name }}</button>
+      <div ref="views" class="strip tabs">
+        <button type="button" class="lead" @click="oDesk.write?.()"><Icon name="write" :size="18" />Escribir</button>
+        <div role="tablist"><button v-for="oOne in TEXT_VIEWS" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oDesk.textView" @click="oDesk.textView = oOne.id">{{ oOne.name }}</button></div>
       </div>
       <div v-if="bByWords" class="strip words" role="group" aria-label="A qué palabras">
         <button type="button" :aria-pressed="!oDesk.words.length" @click="oDesk.words = []">Todo</button>
@@ -299,32 +300,28 @@ function setGap(sId: string, fValue: number): void {
         <Colours v-if="oFill.kind === 'colour'" :value="oFill.colour" @pick="setLetters({ fill: { kind: 'colour', colour: $event } }, 'Color', 'fill')" @done="oSession.settle()" />
         <FadePicker v-else-if="oFill.kind === 'blend'" :colours="oFill.colours" :angle="oFill.angle" @change="setBlend" @done="oSession.settle()" />
         <div v-else-if="oFill.kind === 'picture'" class="line"><span>Tamaño de la foto</span><Ruler label="Tamaño de la foto" :value="oFill.zoom" :min="100" :max="400" :rest="100" unit=" %" @change="setLetters({ fill: { ...oFill, zoom: $event } }, 'Tamaño de la foto', 'zoom')" @done="oSession.settle()" /><b>{{ oFill.zoom }}</b></div>
-        <p v-else class="hint">Solo queda el contorno. Cambia su grosor y su color en Contorno.</p>
         <div v-if="oFill.kind !== 'blend' && !oDesk.wide" class="line"><span>Opacidad</span><Ruler label="Opacidad del texto" :value="oText.opacity" :min="0" :rest="100" unit=" %" @change="setOpacity" @done="oSession.settle()" /><b>{{ oText.opacity }}</b></div>
       </template>
 
       <template v-else-if="oDesk.textView === 'outline'">
         <Dials shelf="outline" :dials="aOutlines" @change="(sId, fValue) => setOutline(sId, { width: fValue })" @colour="(sId, sColour) => setOutline(sId, { colour: sColour })" @act="actOutline" @done="oSession.settle()" />
-        <p v-if="!oStyle.outlines.length" class="hint">Puedes poner hasta cuatro, uno alrededor de otro.</p>
       </template>
 
       <template v-else-if="oDesk.textView === 'shadow'">
         <div class="strip chips"><button v-for="oOne in EFFECTS" :key="oOne.id" type="button" class="chip" :class="{ held: oOne.id === sEffect }" :aria-pressed="!!oStyle[oOne.id]" @click="touchEffect(oOne.id)">{{ oOne.name }}</button></div>
         <Dials v-if="aEffect.length" :shelf="sEffect" :dials="aEffect" @change="setEffect" @colour="setEffect" @done="oSession.settle()" />
-        <p v-else class="hint">Toca uno para ponerlo y otra vez para quitarlo. Se pueden juntar.</p>
       </template>
 
       <template v-else-if="oDesk.textView === 'back'">
         <div class="strip chips"><button v-for="oOne in SHAPES" :key="oOne.id" type="button" class="chip" :aria-pressed="oStyle.backing?.shape === oOne.id" @click="touchBacking(oOne.id)">{{ oOne.name }}</button></div>
         <Dials v-if="aBacking.length" shelf="backing" :dials="aBacking" @change="setBacking" @colour="setBacking" @done="oSession.settle()" />
-        <p v-else class="hint">Una etiqueta detrás de las letras: ceñida a cada línea o de una pieza.</p>
       </template>
 
       <Dials v-else-if="oDesk.textView === 'bend'" shelf="bend" :dials="aBend" @change="setBend" @done="oSession.settle()" />
       <Dials v-else-if="oDesk.textView === 'gaps'" shelf="gaps" :dials="aGaps" @change="setGap" @done="oSession.settle()" />
 
       <template v-else>
-        <p class="hint behind">Pinta sobre lo que tiene que quedar delante del texto. Aunque luego muevas el texto, eso se queda en su sitio.</p>
+        <p class="hint behind">Pinta sobre lo que tiene que quedar delante del texto.</p>
         <BrushTools ramp="Arrastra sobre la foto: el texto se ve donde empiezas y desaparece hacia donde acabas." />
       </template>
     </template>
@@ -340,27 +337,15 @@ function setGap(sId: string, fValue: number): void {
 </template>
 
 <style scoped>
-.text { display: flex; flex-direction: column; min-height: 228px; }
+.text { display: flex; flex-direction: column; min-height: 216px; }
 .bare { min-height: 172px; }
 .start { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 14px 0 var(--edge); }
 h2 { font-size: var(--t-body); font-weight: 700; }
 .add { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink); color: #1a1a1a; font-size: 0.9375rem; font-weight: 700; }
-.views { flex: none; gap: 20px; padding: 0 var(--edge); }
-.views button { flex: none; height: 44px; color: #b0b0b0; font-weight: 500; }
-.views [aria-selected='true'] { color: #fff; font-weight: 700; }
-.views .write { display: flex; align-items: center; gap: 6px; color: var(--accent-soft); font-weight: 600; }
 .words { flex: none; gap: 6px; padding: 0 14px 4px; }
-.words button { flex: none; max-width: 150px; height: 34px; padding: 0 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px #4c4c4c; color: #c4c4c4; font-size: 0.875rem; font-weight: 500; }
+.words button { flex: none; min-width: 44px; max-width: 150px; height: 38px; padding: 0 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px #4c4c4c; color: #c4c4c4; font-size: 0.875rem; font-weight: 500; }
 .words [aria-pressed='true'] { box-shadow: inset 0 0 0 2px #fff; color: #fff; font-weight: 650; }
-.chips { flex: none; align-items: center; gap: 6px; height: 46px; padding: 0 14px; }
-.chip { flex: none; display: flex; align-items: center; height: 38px; padding: 0 14px; border-radius: var(--r-control); background: var(--well); font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
-.chip[aria-checked='true'], .chip[aria-pressed='true'], .chip.on { background: var(--ink); color: #1a1a1a; }
-.chip:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
 .chip.held[aria-pressed='true'] { box-shadow: inset 0 -3px 0 var(--accent); }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
-.line > b { flex: none; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
-.hint { padding: 8px var(--edge); font-size: var(--t-small); line-height: 1.35; color: var(--ink-soft); }
 .behind { padding-bottom: 6px; }
 .about { font-size: var(--t-small); color: #cfcfcf; }
 form { display: flex; gap: 8px; margin-top: 4px; }
@@ -368,9 +353,7 @@ form input { flex: 1; min-width: 0; height: 52px; padding: 0 14px; border: 0; bo
 form button { padding: 0 20px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 @media (min-width: 1000px) {
   .text { min-height: 0; }
-  .start, .line, .hint { padding-left: 0; padding-right: 0; }
-  .views { flex-wrap: wrap; gap: 0 16px; padding: 0; }
-  .views button { height: 36px; }
-  .words, .chips { flex-wrap: wrap; height: auto; padding: 4px 0; }
+  .start { padding-left: 0; padding-right: 0; }
+  .words { flex-wrap: wrap; padding: 4px 0; }
 }
 </style>

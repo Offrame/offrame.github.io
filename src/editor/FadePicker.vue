@@ -26,14 +26,13 @@ const sStop = ref<number | 'angle'>('angle')
 </template>
 
 <style scoped>
-.stops { flex: none; align-items: center; gap: 2px; height: 48px; padding: 0 14px; }
+.stops { flex: none; align-items: center; gap: 2px; height: 44px; padding: 0 14px; }
 .stops button { flex: none; display: grid; place-items: center; width: 42px; height: 44px; }
 .stops button span { width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28); }
 .stops [aria-pressed='true'] span { outline: 2px solid #fff; outline-offset: 3px; }
 .stops .word { width: 56px; color: var(--ink-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
 .stops .word[aria-pressed='true'] { color: #fff; }
 .gap { flex: none; width: 1px; height: 24px; margin: 0 6px; background: #555; }
-.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
-.line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
-@media (min-width: 1000px) { .line { padding: 0; } .stops { flex-wrap: wrap; height: auto; padding: 4px 0; } }
+.line { height: 40px; }
+@media (min-width: 1000px) { .stops { flex-wrap: wrap; height: auto; padding: 4px 0; } }
 </style>
