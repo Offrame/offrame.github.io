@@ -3,7 +3,7 @@
    what can be seen from outside is how many things there are and what they weigh. */
 
 const BASE = 'offrame'
-const SHELVES = ['keys', 'cards', 'projects', 'pictures'] as const
+const SHELVES = ['keys', 'cards', 'projects', 'pictures', 'filters'] as const
 type Shelf = (typeof SHELVES)[number]
 export interface Sealed {
   iv: Uint8Array<ArrayBuffer>
@@ -24,9 +24,10 @@ const finish = (oDeal: IDBTransaction): Promise<void> =>
 let oOpening: Promise<IDBDatabase> | undefined
 function open(): Promise<IDBDatabase> {
   return (oOpening ??= new Promise<IDBDatabase>((fnDone, fnFail) => {
-    const oAsk = indexedDB.open(BASE, 1)
+    const oAsk = indexedDB.open(BASE, 2)
     oAsk.onupgradeneeded = () => {
       for (const sShelf of SHELVES) {
+        if (oAsk.result.objectStoreNames.contains(sShelf)) continue
         const oShelf = oAsk.result.createObjectStore(sShelf, { keyPath: 'id' })
         if (sShelf === 'pictures') oShelf.createIndex('owner', 'owner')
       }
@@ -128,11 +129,18 @@ export async function getProject<T>(sId: string): Promise<T | null> {
   const oKept = await look<Kept | undefined>('projects', (oShelf) => oShelf.get(sId))
   return oKept ? (await read<T>(oKept)).note : null
 }
-export async function allCards<T>(): Promise<T[]> {
-  const aKept = (await look('cards', (oShelf) => oShelf.getAll())) as Kept[]
+export const allCards = <T>(): Promise<T[]> => allOf<T>('cards')
+export const allFilters = <T>(): Promise<T[]> => allOf<T>('filters')
+export async function putFilter(sId: string, oNote: unknown): Promise<void> {
+  const oKept = await keep(sId, sId, oNote)
+  await deal(['filters'], 'readwrite', (shelf) => shelf('filters').put(oKept))
+}
+export const dropFilter = (sId: string): Promise<void> => deal(['filters'], 'readwrite', (shelf) => shelf('filters').delete(sId))
+async function allOf<T>(sShelf: Shelf): Promise<T[]> {
+  const aKept = (await look(sShelf, (oShelf) => oShelf.getAll())) as Kept[]
   // One that cannot be read does not take the rest away
   const aCards = await Promise.all(aKept.map((oKept) => read<T>(oKept).then(({ note: oNote }) => oNote, () => null)))
-  return aCards.filter((oCard) => oCard !== null)
+  return aCards.filter((oCard) => oCard !== null) as T[]
 }
 export async function dropProject(sId: string): Promise<void> {
   const aPictures = await pictureIds(sId)

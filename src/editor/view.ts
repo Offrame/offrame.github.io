@@ -1,12 +1,9 @@
 /* The arithmetic of looking at a document: where it is on the screen, and where on it a finger is. */
 
-import type { Box } from '../engine/recipe'
+import type { Box, Spot } from '../engine/recipe'
 import { heightOf, type PhotoLayer, type Place } from '../project/model'
 
-export interface Spot {
-  x: number
-  y: number
-}
+export type { Spot }
 /** Where the document is on the stage: its corner, and how many points each of its pixels takes. */
 export interface Camera extends Spot {
   zoom: number

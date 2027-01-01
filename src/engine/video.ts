@@ -3,6 +3,7 @@
 import { ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, CanvasSource, Conversion, getFirstEncodableVideoCodec, Input, Mp4OutputFormat, Output, QUALITY_HIGH } from 'mediabunny'
 import { WHOLE, type Box, type Recipe } from './recipe'
 import type { Renderer } from './renderer'
+import { toneOf } from './tone'
 
 export interface ClipFacts {
   w: number
@@ -51,6 +52,7 @@ export async function exportClip(oFile: Blob, oRenderer: Renderer, oRecipe: Reci
   const oInput = open(oFile)
   const oOutput = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() })
   oRenderer.resize(oSize.w, oSize.h)
+  const oTone = toneOf(oRecipe)
   let oTexture: WebGLTexture | undefined
   try {
     const sCodec = await codecFor(oSize.w, oSize.h)
@@ -70,7 +72,7 @@ export async function exportClip(oFile: Blob, oRenderer: Renderer, oRecipe: Reci
         processedHeight: oSize.h,
         process: (oSample) => {
           oTexture = oRenderer.upload(oSample.toCanvasImageSource(), oTexture)
-          oRenderer.draw([{ texture: oTexture, look: { box: WHOLE, opacity: 1, blend: 'normal', recipe: oRecipe } }])
+          oRenderer.draw([{ texture: oTexture, look: { box: WHOLE, opacity: 1, blend: 'normal', tone: oTone } }])
           return oRenderer.canvas
         },
       },

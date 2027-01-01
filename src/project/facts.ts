@@ -9,7 +9,18 @@ export interface Facts {
   phone?: string
   place?: { north: number[]; northRef: string; east: number[]; eastRef: string }
 }
-export type FactId = 'place' | 'date' | 'phone'
+/** What can be kept. The date is not one of them: a photo that is made now is from now. */
+export type FactId = 'place' | 'phone'
+
+/** This moment, as cameras write it. */
+export function momentOf(oNow: Date): Pick<Facts, 'date' | 'zone'> {
+  const two = (iValue: number): string => String(Math.floor(iValue)).padStart(2, '0')
+  const iAhead = -oNow.getTimezoneOffset()
+  return {
+    date: `${oNow.getFullYear()}:${two(oNow.getMonth() + 1)}:${two(oNow.getDate())} ${two(oNow.getHours())}:${two(oNow.getMinutes())}:${two(oNow.getSeconds())}`,
+    zone: `${iAhead < 0 ? '-' : '+'}${two(Math.abs(iAhead) / 60)}:${two(Math.abs(iAhead) % 60)}`,
+  }
+}
 
 const TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8]
 const text = (aBytes: Uint8Array): string => String.fromCharCode(...aBytes)
@@ -78,9 +89,8 @@ export function readFacts(aBytes: Uint8Array): Facts {
   }
 }
 
-export const only = ({ place: oPlace, date: sDate, zone: sZone, maker: sMaker, phone: sPhone }: Facts, aKept: FactId[]): Facts => ({
+export const only = ({ place: oPlace, maker: sMaker, phone: sPhone }: Facts, aKept: FactId[]): Facts => ({
   ...(aKept.includes('place') && oPlace && { place: oPlace }),
-  ...(aKept.includes('date') && sDate && { date: sDate, zone: sZone }),
   ...(aKept.includes('phone') && { maker: sMaker, phone: sPhone }),
 })
 
@@ -92,8 +102,11 @@ function writeBlock(oFacts: Facts): Uint8Array {
   const aWhere: Tag[] = []
   if (oFacts.maker) aMain.push([0x010f, 2, oFacts.maker])
   if (oFacts.phone) aMain.push([0x0110, 2, oFacts.phone])
-  if (oFacts.date) aMore.push([0x9003, 2, oFacts.date])
-  if (oFacts.date && oFacts.zone) aMore.push([0x9011, 2, oFacts.zone])
+  if (oFacts.date) {
+    aMain.push([0x0132, 2, oFacts.date])
+    aMore.push([0x9003, 2, oFacts.date], [0x9004, 2, oFacts.date])
+    if (oFacts.zone) aMore.push([0x9010, 2, oFacts.zone], [0x9011, 2, oFacts.zone])
+  }
   if (oFacts.place) aWhere.push([1, 2, oFacts.place.northRef], [2, 5, oFacts.place.north], [3, 2, oFacts.place.eastRef], [4, 5, oFacts.place.east])
   const sizeOf = ([, , oValue]: Tag): number => (typeof oValue === 'string' ? oValue.length + 1 : typeof oValue === 'number' ? 4 : oValue.length * 4)
   const even = (iSize: number): number => iSize + (iSize % 2)

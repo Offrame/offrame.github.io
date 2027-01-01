@@ -11,35 +11,184 @@ void main() {
   gl_Position = vec4(aCorner.x, uTurn ? -aCorner.y : aCorner.y, 0.0, 1.0);
 }`
 
+const SHARED = `
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 bare(vec4 c) { return c.a > 0.0 ? min(c.rgb / c.a, 1.0) : vec3(0.0); }
+`
+
 export const LAYER = `#version 300 es
 precision highp float;
+precision highp int;
 in vec2 vAt;
 out vec4 oColor;
 uniform sampler2D uBackdrop;
 uniform sampler2D uLayer;
 uniform sampler2D uMask;
-uniform vec4 uView;   // Piece of the document being drawn
-uniform mat3 uInto;   // From the document to the layer
-uniform vec4 uPart;   // Piece of the layer that the texture holds
+uniform sampler2D uAround; // What surrounds each point: two numbers that give its light without its detail
+uniform sampler2D uSoft;   // The same photo, out of focus
+uniform sampler2D uCurve;
+uniform vec4 uView;    // Piece of the document being drawn
+uniform mat3 uInto;    // From the document to the layer
+uniform vec4 uPart;    // Piece of the layer that the texture holds
 uniform bool uAdjusts; // The layer has no picture: it changes what is under it
 uniform bool uInverse;
 uniform float uOpacity;
 uniform int uBlend;
-uniform float uGain, uContrast, uLift, uSaturation, uWarmth, uFade, uVignette;
 
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+uniform bool uSilent;  // Nothing is asked for: the colour goes through untouched
+uniform vec4 uLight;   // Light, middle, contrast, fade
+uniform vec4 uLocal;   // Shadows, highlights, detail, glow
+uniform vec4 uChroma;  // Saturation, vibrance, black and white, whether there is a curve
+uniform vec3 uWhite;   // What each colour is multiplied by, for the temperature
+uniform vec3 uMix;     // How much each colour counts in black and white
+uniform vec3 uLow, uHigh;
+uniform vec4 uFine;    // Sharpen, grain, split, vignette
+uniform vec4 uLevels;  // Black, white, middle and how much of them
+uniform vec3 uCast;
+uniform vec2 uStep;    // A step of sharpening, in the layer
+uniform vec2 uGrid;    // How many grains fit
+uniform bool uHasBands;
+uniform vec3 uBands[8];
+${SHARED}
+vec4 source(vec2 oOff) {
+  if (uAdjusts) return texture(uBackdrop, vAt + oOff / uView.zw);
+  return vec4(0.0);
+}
+float chance(uvec2 p) {
+  p = p * uvec2(1597334673u, 3812015801u);
+  uint n = (p.x ^ p.y) * 1597334673u;
+  return float(n ^ (n >> 16)) / 4294967295.0;
+}
+float grainAt(vec2 p) {
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  uvec2 i = uvec2(ivec2(floor(p)) + 4096);
+  return mix(mix(chance(i), chance(i + uvec2(1u, 0u)), f.x), mix(chance(i + uvec2(0u, 1u)), chance(i + uvec2(1u, 1u)), f.x), f.y) - 0.5;
+}
+vec3 hueToColour(float h) { return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); }
+vec3 toHsv(vec3 c) {
+  vec4 p = c.g < c.b ? vec4(c.bg, -1.0, 2.0 / 3.0) : vec4(c.gb, 0.0, -1.0 / 3.0);
+  vec4 q = c.r < p.x ? vec4(p.xyw, c.r) : vec4(c.r, p.yzx);
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-6)), d / (q.x + 1e-6), q.x);
+}
+// Keeps a colour inside what can be shown without changing which colour it is
+vec3 inside(vec3 c) {
+  float y = clamp(dot(c, LUMA), 0.0, 1.0);
+  float fHigh = max(max(c.r, c.g), c.b), fLow = min(min(c.r, c.g), c.b);
+  if (fHigh > 1.0) c = mix(vec3(y), c, (1.0 - y) / max(fHigh - y, 1e-4));
+  if (fLow < 0.0) c = mix(vec3(y), c, y / max(y - fLow, 1e-4));
+  return c;
+}
+float bend(float x, float k) {
+  float g = 1.0 + k;
+  return x < 0.5 ? 0.5 * pow(2.0 * x, g) : 1.0 - 0.5 * pow(2.0 - 2.0 * x, g);
+}
+const float CENTRES[9] = float[9](0.0, 0.0833, 0.1667, 0.3333, 0.5, 0.625, 0.7639, 0.875, 1.0);
 
-vec3 adjust(vec3 c, vec2 at) {
-  c = pow(max(c, 0.0), vec3(2.2)) * uGain;
-  c = pow(c, vec3(1.0 / 2.2));
-  float fLight = dot(c, LUMA);
-  c += uLift * (1.0 - smoothstep(0.0, 0.6, fLight)) * fLight;
-  c = (c - 0.5) * uContrast + 0.5;
-  c = mix(vec3(dot(c, LUMA)), c, uSaturation);
-  c *= vec3(1.0 + uWarmth, 1.0, 1.0 - uWarmth);
-  c = c * (1.0 - uFade) + uFade * 0.45;
-  float fEdge = smoothstep(0.35, 0.85, distance(at, vec2(0.5)));
-  c = uVignette > 0.0 ? c * (1.0 - uVignette * fEdge) : mix(c, vec3(1.0), -uVignette * fEdge);
+vec3 adjust(vec3 c, vec3 oCold, vec3 oWarm, float fAround, vec2 at, vec2 oPixel) {
+  float y0 = dot(c, LUMA);
+  if (uFine.z != 0.0) { c.r = oWarm.r; c.b = oCold.b; }
+  if (uFine.x != 0.0) {
+    // What stands out from its neighbours stands out more. Under a threshold it is noise and is left alone
+    float d = y0 - fAround;
+    c += clamp(sign(d) * max(0.0, abs(d) - 0.006) * uFine.x * 2.6, -0.16, 0.16);
+  }
+  c = clamp(c, 0.0, 1.0);
+
+  // Light by areas: dark and light zones move as a whole, so that what is in them keeps its relief
+  if (uLocal.x != 0.0 || uLocal.y != 0.0 || uLocal.z != 0.0) {
+    float y = dot(c, LUMA);
+    vec2 ab = texture(uAround, at).rg;
+    float fZone = clamp(ab.x * y0 + ab.y, 0.0, 1.0);
+    float fNew = fZone;
+    // Almost black has hardly any picture in it, only noise: it is lifted less
+    fNew += (pow(fZone, exp2(-1.07 * uLocal.x)) - fZone) * (1.0 - smoothstep(0.0, 0.78, fZone)) * (0.3 + 0.7 * smoothstep(0.0, 0.14, fZone));
+    fNew -= (pow(1.0 - fZone, exp2(1.07 * uLocal.y)) - (1.0 - fZone)) * smoothstep(0.22, 1.0, fZone);
+    float fDetail = (y - fZone) * (1.0 + uLocal.z);
+    // Relief grows freely in the middle and holds back near black and white
+    float fRoom = mix(1.0, 4.0 * fNew * (1.0 - fNew), 0.45 * clamp(uLocal.z, 0.0, 1.0));
+    float y2 = clamp(fNew + mix(y - fZone, fDetail, fRoom), 0.0, 1.0);
+    vec3 oScaled = c * (y2 + 0.004) / (y + 0.004);
+    c = inside(mix(oScaled, c + (y2 - y), y2 > y ? 0.5 : 0.25));
+  }
+
+  if (uLevels.w > 0.0) {
+    vec3 f = clamp((c * mix(vec3(1.0), uCast, uLevels.w) - uLevels.x * uLevels.w) / (mix(1.0, uLevels.y, uLevels.w) - uLevels.x * uLevels.w), 0.0, 1.0);
+    c = pow(f, vec3(mix(1.0, uLevels.z, uLevels.w)));
+  }
+
+  // Light as the sensor gets it: with more of it, the brightest slows down before it burns
+  vec3 l = pow(c, vec3(2.2)) * uWhite * uLight.x;
+  if (uLight.x > 1.0) {
+    float w = pow(uLight.x, 1.35);
+    vec3 oEach = l * (1.0 + l / w) / (1.0 + l);
+    float m = max(max(l.r, l.g), l.b);
+    l = mix(l * (1.0 + m / w) / (1.0 + m), oEach, 0.45);
+  }
+  c = pow(max(l, 0.0), vec3(1.0 / 2.2));
+  c = mix(min(c, 1.0), inside(c), 0.6);
+
+  if (uLight.y != 1.0) {
+    float y = clamp(dot(c, LUMA), 1e-4, 1.0);
+    c = mix(inside(c * pow(y, uLight.y) / y), pow(c, vec3(uLight.y)), 0.4);
+  }
+  if (uLight.z > 0.0) {
+    float y = clamp(dot(c, LUMA), 1e-4, 1.0);
+    vec3 oEach = vec3(bend(c.r, uLight.z), bend(c.g, uLight.z), bend(c.b, uLight.z));
+    c = mix(inside(c * bend(y, uLight.z) / y), oEach, 0.55);
+  } else if (uLight.z < 0.0) c = mix(c, vec3(0.5), -uLight.z * 0.55);
+  if (uChroma.w > 0.5) {
+    vec3 oAt = (c * 255.0 + 0.5) / 256.0;
+    c = vec3(texture(uCurve, vec2(oAt.r, 0.5)).r, texture(uCurve, vec2(oAt.g, 0.5)).g, texture(uCurve, vec2(oAt.b, 0.5)).b);
+  }
+
+  if (uHasBands) {
+    vec3 h = toHsv(c);
+    vec3 b = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      float fFrom = i == 0 ? CENTRES[7] - 1.0 : CENTRES[i - 1];
+      float x = i == 0 && h.x > 0.5 ? h.x - 1.0 : h.x;
+      float w = x < CENTRES[i] ? smoothstep(fFrom, CENTRES[i], x) : 1.0 - smoothstep(CENTRES[i], CENTRES[i + 1], x);
+      b += uBands[i] * w;
+    }
+    // In what has hardly any colour, its family says nothing
+    float fSure = smoothstep(0.03, 0.2, h.y);
+    float y = dot(c, LUMA);
+    vec3 oTurned = mix(vec3(1.0), hueToColour(fract(h.x + b.x * 0.085 * fSure)), h.y) * h.z;
+    oTurned += y - dot(oTurned, LUMA);
+    c = inside(y + (oTurned - y) * max(0.0, 1.0 + b.y * fSure));
+    c = inside(c * (1.0 + b.z * fSure * 0.75 * h.y));
+  }
+  if (uChroma.x != 0.0 || uChroma.y != 0.0) {
+    float y = dot(c, LUMA);
+    float fHigh = max(max(c.r, c.g), c.b), fSat = fHigh > 0.0 ? 1.0 - min(min(c.r, c.g), c.b) / fHigh : 0.0;
+    // Intensity goes to the colours that lack it, and lightly on skin
+    float fSkin = smoothstep(0.0, 0.05, c.r - c.g) * smoothstep(-0.02, 0.05, c.g - c.b) * smoothstep(0.75, 0.45, fSat);
+    float fMore = uChroma.x + uChroma.y * (uChroma.y > 0.0 ? (1.0 - fSat) * (1.15 - 0.72 * fSkin) : 0.8 - 0.3 * fSat);
+    c = inside(y + (c - y) * max(0.0, 1.0 + fMore));
+  }
+
+  if (uLocal.w > 0.0) {
+    vec3 oSoft = bare(texture(uSoft, at)) * uWhite;
+    c = mix(c, 1.0 - (1.0 - c) * (1.0 - oSoft * 0.72), uLocal.w * 0.78);
+    c = mix(c, oSoft, uLocal.w * 0.12);
+  }
+  if (uChroma.z > 0.0) c = mix(c, vec3(clamp(dot(c, uMix), 0.0, 1.0)), uChroma.z);
+  float y = dot(c, LUMA);
+  c += uLow * (1.0 - y) * (1.0 - y) + uHigh * y * y;
+  c = mix(c, c * 0.72 + 0.19, uLight.w);
+
+  float fEdge = smoothstep(0.38, 1.02, length(at - 0.5) * 1.4142);
+  c = uFine.w < 0.0 ? c * (1.0 + uFine.w * 0.9 * fEdge) : mix(c, vec3(1.0), uFine.w * 0.9 * fEdge);
+  if (uFine.y > 0.0) {
+    float fGrain = grainAt(at * uGrid) * 0.68 + grainAt(at * uGrid * 0.53 + 17.0) * 0.42;
+    // Seen from afar, many grains fall on each point and they even out
+    fGrain /= max(1.0, max(oPixel.x * uGrid.x, oPixel.y * uGrid.y));
+    c += fGrain * uFine.y * 0.42 * (0.35 + 0.65 * (1.0 - abs(2.0 * clamp(y, 0.0, 1.0) - 1.0)));
+  }
+  // A whisper of noise, less than can be seen, so that a sky does not come out in steps
+  c += (chance(uvec2(gl_FragCoord.xy)) - 0.5) / 255.0;
   return clamp(c, 0.0, 1.0);
 }
 
@@ -74,26 +223,52 @@ vec3 blend(vec3 b, vec3 l) {
   if (uBlend == 12) return setLum(b, lum(l));
   return l;
 }
-vec3 bare(vec4 c) { return c.a > 0.0 ? min(c.rgb / c.a, 1.0) : vec3(0.0); }
+vec4 picture(vec2 at) {
+  return uAdjusts ? texture(uBackdrop, vAt) : texture(uLayer, (at - uPart.xy) / uPart.zw);
+}
+vec4 near(vec2 at, vec2 oOff) { return uAdjusts ? source(oOff) : picture(at + oOff); }
 
 void main() {
   vec4 oBack = texture(uBackdrop, vAt);
-  vec2 oIn = (uInto * vec3(uView.xy + vAt * uView.zw, 1.0)).xy;
+  vec3 oFlat = uInto * vec3(uView.xy + vAt * uView.zw, 1.0);
+  vec2 oIn = oFlat.xy / oFlat.z;
   // How many pixels away the nearest edge is: a turned layer gets a clean one
   vec2 oPixel = vec2(length(vec2(dFdx(oIn.x), dFdy(oIn.x))), length(vec2(dFdx(oIn.y), dFdy(oIn.y))));
   vec2 oAway = min(oIn, 1.0 - oIn) / max(oPixel, 1e-7);
-  float fStrength = clamp(min(oAway.x, oAway.y) + 0.502, 0.0, 1.0);
+  float fStrength = oFlat.z > 0.0 ? clamp(min(oAway.x, oAway.y) + 0.502, 0.0, 1.0) : 0.0;
   if (fStrength <= 0.0) { oColor = oBack; return; }
   float fMask = texture(uMask, oIn).r;
   fStrength *= uOpacity * (uInverse ? 1.0 - fMask : fMask);
+
+  vec4 oOwn = picture(oIn);
+  vec3 oFace = bare(oOwn);
+  if (!uSilent) {
+    vec3 oWarm = oFace, oCold = oFace;
+    float fAround = 0.0;
+    if (uFine.z != 0.0) {
+      // The glass of a lens bends each colour a little differently, and more the further from the centre
+      vec2 oShift = (oIn - 0.5) * uFine.z * 0.012;
+      vec4 oOne = near(oIn, oShift), oOther = near(oIn, -oShift);
+      if (oOne.a > 0.5) oWarm = bare(oOne);
+      if (oOther.a > 0.5) oCold = bare(oOther);
+    }
+    if (uFine.x != 0.0) {
+      float fSum = 0.0, fOwn = dot(oFace, LUMA);
+      for (int i = 0; i < 8; i++) {
+        float fTurn = float(i) * 0.7853982;
+        vec4 oTap = near(oIn, vec2(cos(fTurn), sin(fTurn)) * uStep);
+        fSum += oTap.a > 0.5 ? dot(bare(oTap), LUMA) : fOwn;
+      }
+      fAround = (fSum / 8.0) * 0.85 + fOwn * 0.15;
+    }
+    oFace = adjust(oFace, oCold, oWarm, fAround, oIn, oPixel);
+  }
   vec3 oUnder = bare(oBack);
   if (uAdjusts) {
-    oColor = vec4(mix(oUnder, blend(oUnder, adjust(oUnder, oIn)), fStrength) * oBack.a, oBack.a);
+    oColor = vec4(mix(oUnder, blend(oUnder, oFace), fStrength) * oBack.a, oBack.a);
     return;
   }
-  vec4 oLayer = texture(uLayer, (oIn - uPart.xy) / uPart.zw);
-  vec3 oFace = adjust(bare(oLayer), oIn);
-  float fOver = oLayer.a * fStrength;
+  float fOver = oOwn.a * fStrength;
   oFace = mix(oFace, blend(oUnder, oFace), oBack.a);
   oColor = vec4(oBack.rgb * (1.0 - fOver) + oFace * fOver, oBack.a + fOver * (1.0 - oBack.a));
 }`
@@ -118,14 +293,58 @@ void main() {
   vec2 oSpot = uView.xy + vAt * uView.zw;
   vec2 oAway = min(oSpot, 1.0 - oSpot) / max(vec2(abs(dFdx(oSpot.x)), abs(dFdy(oSpot.y))), 1e-7);
   float fInside = clamp(min(oAway.x, oAway.y) + 0.502, 0.0, 1.0);
-  vec2 oSquare = floor(gl_FragCoord.xy / uSquare);
-  vec3 oBoard = vec3(mod(oSquare.x + oSquare.y, 2.0) < 1.0 ? 0.30 : 0.24);
+  vec2 oSquare = floor(gl_FragCoord.xy / max(uSquare, 1.0));
+  vec3 oBoard = uSquare > 0.5 ? vec3(mod(oSquare.x + oSquare.y, 2.0) < 1.0 ? 0.30 : 0.24) : uStage;
   vec3 c = oColor.rgb + oBoard * (1.0 - oColor.a);
   if (uVeil) {
-    vec2 oIn = (uInto * vec3(oSpot, 1.0)).xy;
+    vec3 oFlat = uInto * vec3(oSpot, 1.0);
+    vec2 oIn = oFlat.xy / oFlat.z;
     float fMask = texture(uMask, oIn).r;
     bool bIn = all(greaterThanEqual(oIn, vec2(0.0))) && all(lessThanEqual(oIn, vec2(1.0)));
     if (bIn) c = mix(c, vec3(1.0, 0.31, 0.66), 0.55 * (uInverse ? fMask : 1.0 - fMask));
   }
   oColor = vec4(mix(uStage, c, fInside), 1.0);
+}`
+
+// ---- What surrounds each point -------------------------------------------------------------------
+/* A guided filter: it tells the light of each zone from the detail in it without spilling over the edges,
+   which is what leaves bright rims around things in cheap adjustments. It is worked out on a small copy. */
+
+export const MEASURE = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+${SHARED}
+void main() {
+  vec4 c = texture(uLayer, vAt);
+  float y = c.a > 0.02 ? dot(bare(c), LUMA) : 0.5;
+  oColor = vec4(y, y * y, 0.0, 1.0);
+}`
+export const BLUR = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+uniform vec2 uStep;
+void main() {
+  vec4 oSum = vec4(0.0);
+  float fAll = 0.0;
+  for (int i = -10; i <= 10; i++) {
+    float w = exp(-float(i * i) / 42.0);
+    oSum += texture(uLayer, vAt + uStep * float(i)) * w;
+    fAll += w;
+  }
+  oColor = oSum / fAll;
+}`
+export const SPLIT = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+void main() {
+  vec2 m = texture(uLayer, vAt).rg;
+  float fSpread = max(0.0, m.g - m.r * m.r);
+  float a = fSpread / (fSpread + 0.008);
+  oColor = vec4(a, m.r * (1.0 - a), 0.0, 1.0);
 }`

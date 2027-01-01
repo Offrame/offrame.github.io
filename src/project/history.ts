@@ -1,6 +1,7 @@
 /* Undo and redo. It remembers whole documents, which cost little because they share what did not change,
    and it can be put away with the project: closing the app does not take away the way back. */
 
+import { complete } from '../engine/recipe'
 import type { Doc, Layer } from './model'
 
 export interface Step {
@@ -71,15 +72,16 @@ export class History {
       if (iPlace === undefined) mPlaces.set(oLayer, (iPlace = aPool.push(oLayer) - 1))
       return iPlace
     }
-    return { at: this.iAt - iFrom, steps: this.aSteps.slice(iFrom).map(({ doc: oDoc, label: sLabel }) => ({ label: sLabel, w: oDoc.w, h: oDoc.h, layers: oDoc.layers.map(place) })), pool: aPool }
+    return { at: this.iAt - iFrom, steps: this.aSteps.slice(iFrom).map(({ doc: { layers: aLayers, ...oDoc }, label: sLabel }) => ({ label: sLabel, ...oDoc, layers: aLayers.map(place) })), pool: aPool }
   }
-  static unpack({ at: iAt, steps: aSteps, pool: aPool }: PackedHistory): History {
-    return new History(aSteps.map(({ label: sLabel, w, h, layers: aLayers }) => ({ label: sLabel, doc: { w, h, layers: aLayers.map((iPlace) => aPool[iPlace]) } })), iAt)
+  static unpack({ at: iAt, steps: aSteps, pool: aKept }: PackedHistory): History {
+    const aPool = aKept.map((oLayer) => ({ ...oLayer, recipe: complete(oLayer.recipe) }))
+    return new History(aSteps.map(({ label: sLabel, layers: aLayers, ...oDoc }) => ({ label: sLabel, doc: { ...oDoc, layers: aLayers.map((iPlace) => aPool[iPlace]) } })), iAt)
   }
 }
 export interface PackedHistory {
   at: number
-  steps: { label: string; w: number; h: number; layers: number[] }[]
+  steps: (Omit<Doc, 'layers'> & { label: string; layers: number[] })[]
   /** Each layer once, however many steps it appears in. */
   pool: Layer[]
 }

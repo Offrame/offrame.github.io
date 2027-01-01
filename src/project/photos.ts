@@ -1,6 +1,7 @@
 /* A photo on its way in: it is opened to know its size, and kept sealed exactly as it came. */
 
 import type { PhotoOutput } from '../engine/export-photo'
+import { isLively } from '../engine/colour'
 import { readFacts, type Facts } from './facts'
 import { getPicture, putPicture } from './vault'
 
@@ -9,6 +10,8 @@ export interface PictureNote {
   w: number
   h: number
   facts: Facts
+  /** Whether it has the livelier colours of a phone. */
+  lively?: boolean
 }
 export interface FreshPicture {
   id: string
@@ -26,7 +29,7 @@ export async function takePhoto(oFile: File, sId: string, sOwner: string): Promi
     throw new Error(/\.hei[cf]$/i.test(oFile.name) ? 'Este navegador no sabe abrir fotos HEIC. Pásala a JPG o ábrela en el iPhone.' : 'Este archivo no se puede abrir como foto.')
   })
   const oBytes = await oFile.arrayBuffer()
-  const oNote: PictureNote = { type: oFile.type || 'image/jpeg', w: oBitmap.width, h: oBitmap.height, facts: readFacts(new Uint8Array(oBytes)) }
+  const oNote: PictureNote = { type: oFile.type || 'image/jpeg', w: oBitmap.width, h: oBitmap.height, facts: readFacts(new Uint8Array(oBytes)), lively: isLively(new Uint8Array(oBytes)) }
   mOnTheWay.set(sId, oFile)
   mOpen.set(sId, oBitmap)
   const oKept = putPicture(sId, sOwner, oNote, oBytes).finally(() => mOnTheWay.delete(sId))

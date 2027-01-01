@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { follow, intoLayer, PLAIN, seenThrough, WHOLE } from '../engine/recipe'
+import { CORNERS, follow, intoLayer, ontoDoc, PLAIN, seenThrough, WHOLE } from '../engine/recipe'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, viewOf } from '../editor/view'
-import { dressJpeg, only, readFacts } from './facts'
+import { cropDoc, fitCrop, frameOf, fromFlat, isSameCrop, pullFrame, shapeCrop, startCrop, toFlat, type Crop } from './crop'
+import { dressJpeg, momentOf, only, readFacts } from './facts'
 import { History } from './history'
-import { addLayer, adjustLayer, changeLayer, copyOf, fitLimits, freeName, lookOf, moveLayer, newDoc, photoLayer, picturesOf, removeLayer, type PhotoLayer } from './model'
+import { addLayer, adjustLayer, aspectOf, changeLayer, copyOf, fitLimits, freeName, lookOf, moveLayer, newDoc, photoLayer, picturesOf, removeLayer, type PhotoLayer } from './model'
 import { fileName, projectName } from './photos'
 
 const doc = newDoc('a', 3000, 4000)
@@ -128,11 +129,16 @@ describe('facts of a photo', () => {
   })
   it('leaves only what was asked for', async () => {
     const oDressed = await dressJpeg(bare, oAll)
-    const aDated = await bytes(await dressJpeg(oDressed, only(oAll, ['date'])))
-    expect(readFacts(aDated)).toEqual({ date: oAll.date, zone: oAll.zone })
+    const aDated = await bytes(await dressJpeg(oDressed, { ...only(oAll, []), date: '2027:01:01 03:49:00', zone: '+01:00' }))
+    expect(readFacts(aDated)).toEqual({ date: '2027:01:01 03:49:00', zone: '+01:00' })
+    expect(readFacts(await bytes(await dressJpeg(oDressed, only(oAll, ['phone']))))).toEqual({ maker: oAll.maker, phone: oAll.phone })
     expect(new TextDecoder('latin1').decode(aDated)).not.toContain('iPhone')
     // With nothing to keep, it is as it was before
     expect(await bytes(await dressJpeg(oDressed, {}))).toEqual(await bytes(bare))
+  })
+  it('puts the moment it is exported', () => {
+    expect(momentOf(new Date(2027, 0, 1, 3, 4, 5)).date).toBe('2027:01:01 03:04:05')
+    expect(momentOf(new Date()).zone).toMatch(/^[+-]\d\d:\d\d$/)
   })
   it('does not trip over what is not there or is broken', () => {
     expect(readFacts(new Uint8Array(40))).toEqual({})
@@ -145,5 +151,53 @@ describe('names', () => {
     expect(projectName('IMG_4821.HEIC')).toBe('IMG_4821')
     expect(projectName('image.jpg', new Date(2027, 0, 1))).toBe('Foto del 1 de enero')
     expect(fileName('Cumbre / verano: 1?', 'image/png')).toBe('Cumbre  verano 1.png')
+  })
+})
+
+describe('crop', () => {
+  const oLeaning = { ...withTwo, layers: withTwo.layers.map((oLayer, i) => (i ? ({ ...oLayer, place: { x: 0.3, y: 0.6, w: 0.4, turn: 0.4, flipX: true, flipY: false, leanX: 0.3, leanY: -0.5 } } as PhotoLayer) : oLayer)) }
+  const spots = (oDoc: typeof doc): { x: number; y: number }[] => oDoc.layers.flatMap((oLayer) => CORNERS.map(([fX, fY]) => follow(ontoDoc(lookOf(oLayer, aspectOf(oDoc)), aspectOf(oDoc)), fX, fY)))
+  it('leaves everything as it was when nothing is asked for', () => {
+    expect(isSameCrop(oLeaning, startCrop(oLeaning))).toBe(true)
+    const oSame = cropDoc(oLeaning, startCrop(oLeaning))
+    expect(oSame).toMatchObject({ w: 3000, h: 4000 })
+    spots(oSame).forEach((oSpot, i) => {
+      expect(oSpot.x).toBeCloseTo(spots(oLeaning)[i].x)
+      expect(oSpot.y).toBeCloseTo(spots(oLeaning)[i].y)
+    })
+  })
+  it('moves every corner of every layer as the page, also turned, straightened and seen in a mirror', () => {
+    const oCrop: Crop = { ...startCrop(oLeaning), at: { x: 1400, y: 2100 }, w: 1200, h: 900, quarters: 1, straight: 7, flip: true }
+    const oCut = cropDoc(oLeaning, oCrop)
+    const oFrame = frameOf(oLeaning, oCrop)
+    spots(oLeaning).forEach((oSpot, i) => {
+      const oFlat = toFlat(oLeaning, oCrop, { x: oSpot.x * 3000, y: oSpot.y * 4000 })
+      expect(spots(oCut)[i].x).toBeCloseTo((oFlat.x - oFrame.x) / 1200, 4)
+      expect(spots(oCut)[i].y).toBeCloseTo((oFlat.y - oFrame.y) / 900, 4)
+    })
+    const oBack = fromFlat(oLeaning, oCrop, toFlat(oLeaning, oCrop, { x: 12, y: 34 }))
+    expect(oBack.x).toBeCloseTo(12)
+    expect(oBack.y).toBeCloseTo(34)
+  })
+  it('never shows anything empty', () => {
+    for (const oAsked of [{ straight: 20 }, { straight: -45, quarters: 1 }, { leanX: 0.8 }, { leanX: -0.5, leanY: 0.6, straight: 10 }, { at: { x: 20, y: 30 } }]) {
+      const oCut = cropDoc(doc, fitCrop(doc, { ...startCrop(doc), ...oAsked }))
+      const oPath = intoLayer(lookOf(oCut.layers[0], aspectOf(oCut)), aspectOf(oCut))
+      for (const [fX, fY] of CORNERS) {
+        const { x, y } = follow(oPath, fX, fY)
+        expect(Math.min(x, y, 1 - x, 1 - y)).toBeGreaterThan(-1e-3)
+      }
+      expect(oCut.w * oCut.h).toBeGreaterThan(100)
+    }
+  })
+  it('gives the largest frame of each shape and can be opened again', () => {
+    const oSquare = shapeCrop(doc, startCrop(doc), 1)
+    expect(oSquare.w).toBeCloseTo(3000, -1)
+    expect(oSquare.h).toBeCloseTo(3000, -1)
+    const oCut = cropDoc(doc, oSquare)
+    const oAgain = startCrop(oCut)
+    const oFrame = frameOf(oCut, oAgain)
+    const oOpen = pullFrame(oCut, oAgain, oFrame, { ...oFrame, y: oFrame.y - 9999, h: oFrame.h + 9999 })
+    expect(oOpen.h).toBeGreaterThan(3450)
   })
 })

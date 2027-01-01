@@ -1,7 +1,11 @@
 /* What a project is made of. Everything here is plain data and never changes in place: each edit gives
    a new document that shares with the old one whatever did not change. That is what makes undoing free. */
 
-import { BLENDS, PLAIN, type Blend, type Look, type Recipe } from '../engine/recipe'
+import { canBeWide } from '../engine/colour'
+import { filterById } from '../engine/filters'
+import { BLENDS, CORNERS, follow, ontoDoc, PLAIN, type Blend, type Recipe, type Spot } from '../engine/recipe'
+import type { Look } from '../engine/renderer'
+import { mix, toneOf, type Tone } from '../engine/tone'
 
 /** Where a picture sits: its centre and its width as fractions of the document. The height follows from its proportions. */
 export interface Place {
@@ -11,6 +15,22 @@ export interface Place {
   turn: number
   flipX: boolean
   flipY: boolean
+  /** Leaning back or to one side, from -1 to 1: for straightening what was photographed from below. */
+  leanX?: number
+  leanY?: number
+}
+/** A filter on a layer. One that the person made goes along whole: deleting it from the list changes no photo. */
+export interface Worn {
+  id: string
+  /** From 0 to 100. */
+  amount: number
+  own?: OwnFilter
+}
+export interface OwnFilter {
+  name: string
+  recipe: Recipe
+  /** The filter that was under those adjustments. */
+  under?: Worn
 }
 /** One pass of the brush, in fractions of the layer. Kept as a path, so it is as sharp as the size it is exported at. */
 export interface Stroke {
@@ -42,6 +62,7 @@ interface LayerBase {
   opacity: number
   blend: Blend
   recipe: Recipe
+  filter?: Worn
   mask?: Mask
 }
 export interface PhotoLayer extends LayerBase {
@@ -59,6 +80,8 @@ export type Layer = PhotoLayer | AdjustLayer
 export interface Doc {
   w: number
   h: number
+  /** With the livelier colours of the photo it started from. */
+  wide?: boolean
   /** From back to front. */
   layers: Layer[]
 }
@@ -85,18 +108,35 @@ const fresh = (sName: string): LayerBase => ({ id: newId(), name: sName, hidden:
 export const photoLayer = (sName: string, sPicture: string, fRatio: number, oPlace: Partial<Place> = {}): PhotoLayer => ({ ...fresh(sName), kind: 'photo', picture: sPicture, ratio: fRatio, place: { ...CENTRED, ...oPlace } })
 export const adjustLayer = (sName: string): AdjustLayer => ({ ...fresh(sName), kind: 'adjust' })
 /** The photo a project starts with. It begins locked: it is the floor everything else stands on. */
-export const newDoc = (sPicture: string, iWide: number, iHigh: number): Doc => ({ ...fitLimits(iWide, iHigh), layers: [{ ...photoLayer('Foto', sPicture, iWide / iHigh), locked: true }] })
+export const newDoc = (sPicture: string, iWide: number, iHigh: number, bLively = false): Doc => ({ ...fitLimits(iWide, iHigh), ...(bLively && { wide: true }), layers: [{ ...photoLayer('Foto', sPicture, iWide / iHigh), locked: true }] })
 
+export const isWide = (oDoc: Doc): boolean => !!oDoc.wide && canBeWide()
 export const aspectOf = (oDoc: Doc): number => oDoc.w / oDoc.h
 /** Height of a picture as a fraction of the document. */
 export const heightOf = (oLayer: PhotoLayer, fAspect: number): number => (oLayer.place.w * fAspect) / oLayer.ratio
 
+export const toneOfWorn = ({ id: sId, amount: iAmount, own: oOwn }: Worn): Tone =>
+  oOwn ? mix([mix(...(oOwn.under ? [[toneOfWorn(oOwn.under), 1] as [Tone, number]] : []), [toneOf(oOwn.recipe), 1]), iAmount / 100]) : mix([filterById(sId)?.tone ?? {}, iAmount / 100])
+const mTones = new WeakMap<Layer, Tone>()
+/** The filter first and, on top of it, what has been adjusted by hand. */
+export function toneOfLayer(oLayer: Layer): Tone {
+  const oKnown = mTones.get(oLayer)
+  if (oKnown) return oKnown
+  const oTone = oLayer.filter ? mix([toneOfWorn(oLayer.filter), 1], [toneOf(oLayer.recipe), 1]) : toneOf(oLayer.recipe)
+  mTones.set(oLayer, oTone)
+  return oTone
+}
 export function lookOf(oLayer: Layer, fAspect: number): Look {
-  const oShared = { opacity: oLayer.opacity / 100, blend: oLayer.blend, recipe: oLayer.recipe }
+  const oShared = { opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer) }
   if (oLayer.kind === 'adjust') return { ...oShared, box: { x: 0, y: 0, w: 1, h: 1 } }
-  const { x: fX, y: fY, w: fWide, turn: fTurn, flipX: bFlipX, flipY: bFlipY } = oLayer.place
+  const { x: fX, y: fY, w: fWide, ...oRest } = oLayer.place
   const fHigh = heightOf(oLayer, fAspect)
-  return { ...oShared, box: { x: fX - fWide / 2, y: fY - fHigh / 2, w: fWide, h: fHigh }, turn: fTurn, flipX: bFlipX, flipY: bFlipY }
+  return { ...oShared, box: { x: fX - fWide / 2, y: fY - fHigh / 2, w: fWide, h: fHigh }, ...oRest }
+}
+/** Where the corners of a picture are, in fractions of the document. */
+export function cornersOf(oLayer: PhotoLayer, fAspect: number): Spot[] {
+  const oPath = ontoDoc(lookOf(oLayer, fAspect), fAspect)
+  return CORNERS.map(([fX, fY]) => follow(oPath, fX, fY))
 }
 /** Proportions of the sheet that a mask is painted on. */
 export const sheetRatio = (oLayer: Layer, oDoc: Doc): number => (oLayer.kind === 'photo' ? oLayer.ratio : aspectOf(oDoc))

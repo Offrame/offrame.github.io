@@ -1,13 +1,28 @@
 /* Draws layers with the graphics chip. It keeps no picture of its own: whoever asks owns the textures. */
 
-import { BLENDS, intoLayer, strengthsOf, WHOLE, type Box, type Look } from './recipe'
-import { LAYER, SHOW, VERTEX } from './shaders'
+import { widen } from './colour'
+import { BLENDS, intoLayer, WHOLE, type Blend, type Box, type Stand } from './recipe'
+import { BLUR, LAYER, MEASURE, SHOW, SPLIT, VERTEX } from './shaders'
+import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
 export type Picture = TexImageSource
+export interface Look extends Stand {
+  opacity: number
+  blend: Blend
+  tone: Tone
+  /** Longest side of the layer divided by its width and by its height: what is fine has the same size both ways. */
+  span?: [number, number]
+}
+/** What surrounds each point of a picture, worked out once and used for as long as the picture is the same. */
+export interface Around {
+  zones: WebGLTexture
+  soft: WebGLTexture
+}
 export interface Drawn {
   /** Without a texture, the layer changes what is under it instead of covering it. */
   texture?: WebGLTexture
   look: Look
+  around?: Around
   /** The piece of the layer that the texture holds. */
   part?: Box
   mask?: { texture: WebGLTexture; inverse: boolean }
@@ -25,27 +40,36 @@ export interface View {
 interface Sheet {
   texture: WebGLTexture
   frame: WebGLFramebuffer
+  w: number
+  h: number
 }
 interface Program {
   program: WebGLProgram
   at: (sName: string) => WebGLUniformLocation | null
 }
+/** Longest side of the small copy on which the surroundings are worked out. */
+export const SMALL = 400
 
 export class Renderer {
   readonly canvas: OffscreenCanvas | HTMLCanvasElement
   readonly gl: WebGL2RenderingContext
-  private oLayer: Program
-  private oShow: Program
+  private mPrograms = new Map<string, Program>()
   private oFull: WebGLTexture
+  private oCurve: WebGLTexture
+  private aCurve: Float32Array | undefined
   private aSheets: Sheet[] = []
+  /** The whole document in small, which is what an adjustment layer looks at. */
+  private aSmall: Sheet[] = []
+  private bFine: boolean
 
-  constructor(oCanvas: OffscreenCanvas | HTMLCanvasElement = new OffscreenCanvas(1, 1)) {
+  constructor(oCanvas: OffscreenCanvas | HTMLCanvasElement = new OffscreenCanvas(1, 1), readonly wide = false) {
     this.canvas = oCanvas
     const oGl = oCanvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null
     if (!oGl) throw new Error('Este navegador no deja usar el chip gráfico.')
     this.gl = oGl
-    this.oLayer = this.build(LAYER)
-    this.oShow = this.build(SHOW)
+    widen(oGl, wide)
+    // With more than 256 steps, the zones of a sky do not come out in bands
+    this.bFine = !!oGl.getExtension('EXT_color_buffer_float') || !!oGl.getExtension('EXT_color_buffer_half_float')
     oGl.bindBuffer(oGl.ARRAY_BUFFER, oGl.createBuffer())
     oGl.bufferData(oGl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), oGl.STATIC_DRAW)
     oGl.enableVertexAttribArray(0)
@@ -54,10 +78,14 @@ export class Renderer {
     // What a layer without a mask uses: everything is shown
     this.oFull = this.blank(0, 0)
     oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA8, 1, 1, 0, oGl.RGBA, oGl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]))
+    this.oCurve = this.blank(0, 0)
+    oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA16F, CURVE_STEPS, 1, 0, oGl.RGBA, oGl.FLOAT, new Float32Array(CURVE_STEPS * 4))
     this.resize(oCanvas.width, oCanvas.height, true)
   }
 
-  private build(sFragment: string): Program {
+  private program(sFragment: string): Program {
+    const oKept = this.mPrograms.get(sFragment)
+    if (oKept) return oKept
     const oGl = this.gl
     const oProgram = oGl.createProgram()
     for (const [iKind, sSource] of [[oGl.VERTEX_SHADER, VERTEX], [oGl.FRAGMENT_SHADER, sFragment]] as const) {
@@ -72,113 +100,217 @@ export class Renderer {
     oGl.linkProgram(oProgram)
     if (!oGl.getProgramParameter(oProgram, oGl.LINK_STATUS)) throw new Error(oGl.getProgramInfoLog(oProgram) ?? 'El dibujo no enlaza.')
     const mPlaces = new Map<string, WebGLUniformLocation | null>()
-    return {
+    const oNew: Program = {
       program: oProgram,
       at: (sName) => {
         if (!mPlaces.has(sName)) mPlaces.set(sName, oGl.getUniformLocation(oProgram, sName))
         return mPlaces.get(sName) ?? null
       },
     }
+    this.mPrograms.set(sFragment, oNew)
+    return oNew
   }
 
-  private blank(iWide: number, iHigh: number): WebGLTexture {
+  private blank(iWide: number, iHigh: number, bFine = false): WebGLTexture {
     const oGl = this.gl
     const oTexture = oGl.createTexture()
+    oGl.activeTexture(oGl.TEXTURE0)
     oGl.bindTexture(oGl.TEXTURE_2D, oTexture)
     for (const [iName, iValue] of [[oGl.TEXTURE_MIN_FILTER, oGl.LINEAR], [oGl.TEXTURE_MAG_FILTER, oGl.LINEAR], [oGl.TEXTURE_WRAP_S, oGl.CLAMP_TO_EDGE], [oGl.TEXTURE_WRAP_T, oGl.CLAMP_TO_EDGE]] as const)
       oGl.texParameteri(oGl.TEXTURE_2D, iName, iValue)
-    if (iWide) oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA8, iWide, iHigh, 0, oGl.RGBA, oGl.UNSIGNED_BYTE, null)
+    if (iWide) oGl.texImage2D(oGl.TEXTURE_2D, 0, bFine ? oGl.RGBA16F : oGl.RGBA8, iWide, iHigh, 0, oGl.RGBA, bFine ? oGl.HALF_FLOAT : oGl.UNSIGNED_BYTE, null)
     return oTexture
+  }
+  private sheet(iWide: number, iHigh: number, bFine = false): Sheet {
+    const oGl = this.gl
+    const oTexture = this.blank(iWide, iHigh, bFine)
+    const oFrame = oGl.createFramebuffer()
+    oGl.bindFramebuffer(oGl.FRAMEBUFFER, oFrame)
+    oGl.framebufferTexture2D(oGl.FRAMEBUFFER, oGl.COLOR_ATTACHMENT0, oGl.TEXTURE_2D, oTexture, 0)
+    return { texture: oTexture, frame: oFrame, w: iWide, h: iHigh }
+  }
+  private drop(aSheets: Sheet[], bKeepTexture = false): void {
+    for (const oSheet of aSheets) {
+      this.gl.deleteFramebuffer(oSheet.frame)
+      if (!bKeepTexture) this.gl.deleteTexture(oSheet.texture)
+    }
   }
 
   /** The two sheets where layers pile up are remade only when the size changes. */
   resize(iWide: number, iHigh: number, bForce = false): void {
     if (!bForce && this.canvas.width === iWide && this.canvas.height === iHigh) return
-    const oGl = this.gl
     this.canvas.width = iWide
     this.canvas.height = iHigh
-    this.dropSheets()
-    this.aSheets = [0, 1].map(() => {
-      const oTexture = this.blank(iWide, iHigh)
-      const oFrame = oGl.createFramebuffer()
-      oGl.bindFramebuffer(oGl.FRAMEBUFFER, oFrame)
-      oGl.framebufferTexture2D(oGl.FRAMEBUFFER, oGl.COLOR_ATTACHMENT0, oGl.TEXTURE_2D, oTexture, 0)
-      return { texture: oTexture, frame: oFrame }
-    })
-  }
-  private dropSheets(): void {
-    for (const oSheet of this.aSheets) {
-      this.gl.deleteFramebuffer(oSheet.frame)
-      this.gl.deleteTexture(oSheet.texture)
-    }
-    this.aSheets = []
+    this.drop(this.aSheets)
+    this.aSheets = [this.sheet(iWide, iHigh), this.sheet(iWide, iHigh)]
   }
 
   /** Puts a picture in the chip, or changes the one a texture holds. */
   upload(oPicture: Picture, oTexture: WebGLTexture = this.blank(0, 0)): WebGLTexture {
     const oGl = this.gl
-    oGl.bindTexture(oGl.TEXTURE_2D, oTexture)
+    this.hold(0, oTexture)
     oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA8, oGl.RGBA, oGl.UNSIGNED_BYTE, oPicture)
     return oTexture
   }
-  forget(oTexture: WebGLTexture): void {
-    this.gl.deleteTexture(oTexture)
+  forget(...aTextures: (WebGLTexture | undefined)[]): void {
+    for (const oTexture of aTextures) if (oTexture) this.gl.deleteTexture(oTexture)
   }
+  forgetAround(oAround?: Around): void {
+    if (oAround) this.forget(oAround.zones, oAround.soft)
+  }
+
+  // ---- Surroundings ----------------------------------------------------------------------------
+
+  private pass(sFragment: string, oFrom: WebGLTexture, oTo: Sheet, aStep?: [number, number]): void {
+    const oGl = this.gl
+    const { program: oProgram, at } = this.program(sFragment)
+    oGl.useProgram(oProgram)
+    oGl.bindFramebuffer(oGl.FRAMEBUFFER, oTo.frame)
+    oGl.viewport(0, 0, oTo.w, oTo.h)
+    oGl.uniform1i(at('uTurn'), 0)
+    oGl.uniform1i(at('uLayer'), 0)
+    if (aStep) oGl.uniform2f(at('uStep'), ...aStep)
+    this.hold(0, oFrom)
+    oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
+  }
+  /** Works out what surrounds each point from a small copy of the whole picture. */
+  around(oSmall: WebGLTexture, iWide: number, iHigh: number): Around {
+    const iLong = Math.max(iWide, iHigh)
+    // The reach is a part of the picture, not a number of pixels: it is the same at any size
+    const aAcross: [number, number] = [iLong / iWide / 130, 0]
+    const aDown: [number, number] = [0, iLong / iHigh / 130]
+    const [oOne, oOther] = [this.sheet(iWide, iHigh, this.bFine), this.sheet(iWide, iHigh, this.bFine)]
+    this.pass(MEASURE, oSmall, oOne)
+    this.pass(BLUR, oOne.texture, oOther, aAcross)
+    this.pass(BLUR, oOther.texture, oOne, aDown)
+    this.pass(SPLIT, oOne.texture, oOther)
+    this.pass(BLUR, oOther.texture, oOne, aAcross)
+    const oZones = this.sheet(iWide, iHigh, this.bFine)
+    this.pass(BLUR, oOne.texture, oZones, aDown)
+    const [oSoftOne, oSoft] = [this.sheet(iWide, iHigh), this.sheet(iWide, iHigh)]
+    this.pass(BLUR, oSmall, oSoftOne, [aAcross[0] * 0.8, 0])
+    this.pass(BLUR, oSoftOne.texture, oSoft, [0, aDown[1] * 0.8])
+    this.drop([oOne, oOther, oSoftOne])
+    this.drop([oZones, oSoft], true)
+    return { zones: oZones.texture, soft: oSoft.texture }
+  }
+
+  // ---- Drawing ---------------------------------------------------------------------------------
 
   /** Piles the layers, from back to front, and leaves the result in the canvas. */
   draw(aLayers: Drawn[], { view: oView = WHOLE, aspect: fAspect = 1, backdrop: oBackdrop, screen: oScreen }: View = {}): void {
-    const oGl = this.gl
-    oGl.viewport(0, 0, this.canvas.width, this.canvas.height)
     let [oFrom, oTo] = this.aSheets
     if (oBackdrop) this.upload(oBackdrop, oFrom.texture)
-    else {
-      oGl.bindFramebuffer(oGl.FRAMEBUFFER, oFrom.frame)
-      oGl.clearColor(0, 0, 0, 0)
-      oGl.clear(oGl.COLOR_BUFFER_BIT)
-    }
-    oGl.useProgram(this.oLayer.program)
-    const at = this.oLayer.at
-    oGl.uniform1i(at('uTurn'), 0)
-    oGl.uniform1i(at('uBackdrop'), 0)
-    oGl.uniform1i(at('uLayer'), 1)
-    oGl.uniform1i(at('uMask'), 2)
-    oGl.uniform4f(at('uView'), oView.x, oView.y, oView.w, oView.h)
-    for (const oDrawn of aLayers) {
-      const { texture: oTexture, look: oLook, part: oPart = WHOLE } = oDrawn
-      const oStrength = strengthsOf(oLook.recipe)
-      oGl.bindFramebuffer(oGl.FRAMEBUFFER, oTo.frame)
-      this.hold(0, oFrom.texture)
-      this.hold(1, oTexture ?? this.oFull)
-      this.place(at, oDrawn, fAspect)
-      oGl.uniform1i(at('uAdjusts'), oTexture ? 0 : 1)
-      oGl.uniform4f(at('uPart'), oPart.x, oPart.y, oPart.w, oPart.h)
-      oGl.uniform1f(at('uOpacity'), oLook.opacity)
-      oGl.uniform1i(at('uBlend'), BLENDS.indexOf(oLook.blend))
-      oGl.uniform1f(at('uGain'), oStrength.gain)
-      oGl.uniform1f(at('uContrast'), oStrength.contrast)
-      oGl.uniform1f(at('uLift'), oStrength.lift)
-      oGl.uniform1f(at('uSaturation'), oStrength.saturation)
-      oGl.uniform1f(at('uWarmth'), oStrength.warmth)
-      oGl.uniform1f(at('uFade'), oStrength.fade)
-      oGl.uniform1f(at('uVignette'), oStrength.vignette)
-      oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
+    else this.clear(oFrom)
+    // An adjustment that looks around needs to see all that is under it, also what is out of sight
+    const iLast = aLayers.findLastIndex((oDrawn) => !oDrawn.texture && !oDrawn.around && looksAround(oDrawn.look.tone))
+    let [oSmallFrom, oSmallTo] = iLast < 0 ? [] : this.smallSheets(fAspect)
+    if (oSmallFrom) this.clear(oSmallFrom)
+    aLayers.forEach((oDrawn, iLayer) => {
+      let oAround = oDrawn.around
+      const bOwn = !oDrawn.texture && !oAround && looksAround(oDrawn.look.tone)
+      if (bOwn && oSmallFrom) oAround = this.around(oSmallFrom.texture, oSmallFrom.w, oSmallFrom.h)
+      this.lay(oDrawn, oAround, oFrom, oTo, oView, fAspect)
       ;[oFrom, oTo] = [oTo, oFrom]
+      if (oSmallFrom && oSmallTo && iLayer < iLast) {
+        this.lay(oDrawn, oAround, oSmallFrom, oSmallTo, WHOLE, fAspect)
+        ;[oSmallFrom, oSmallTo] = [oSmallTo, oSmallFrom]
+      }
+      if (bOwn) this.forgetAround(oAround)
+    })
+    this.show(oFrom, oView, fAspect, oScreen)
+  }
+  private clear(oSheet: Sheet): void {
+    const oGl = this.gl
+    oGl.bindFramebuffer(oGl.FRAMEBUFFER, oSheet.frame)
+    oGl.viewport(0, 0, oSheet.w, oSheet.h)
+    oGl.clearColor(0, 0, 0, 0)
+    oGl.clear(oGl.COLOR_BUFFER_BIT)
+  }
+  private smallSheets(fAspect: number): Sheet[] {
+    const iWide = Math.max(1, Math.round(fAspect >= 1 ? SMALL : SMALL * fAspect))
+    const iHigh = Math.max(1, Math.round(fAspect >= 1 ? SMALL / fAspect : SMALL))
+    if (this.aSmall[0]?.w !== iWide || this.aSmall[0]?.h !== iHigh) {
+      this.drop(this.aSmall)
+      this.aSmall = [this.sheet(iWide, iHigh), this.sheet(iWide, iHigh)]
     }
+    return this.aSmall
+  }
+
+  private lay(oDrawn: Drawn, oAround: Around | undefined, oFrom: Sheet, oTo: Sheet, oView: Box, fAspect: number): void {
+    const oGl = this.gl
+    const { texture: oTexture, look: oLook, part: oPart = WHOLE } = oDrawn
+    const { tone: oTone } = oLook
+    const { program: oProgram, at } = this.program(LAYER)
+    oGl.useProgram(oProgram)
+    oGl.bindFramebuffer(oGl.FRAMEBUFFER, oTo.frame)
+    oGl.viewport(0, 0, oTo.w, oTo.h)
+    const aUnits: [string, WebGLTexture][] = [['uBackdrop', oFrom.texture], ['uLayer', oTexture ?? this.oFull], ['uMask', this.oFull], ['uAround', oAround?.zones ?? this.oFull], ['uSoft', oAround?.soft ?? this.oFull], ['uCurve', this.oCurve]]
+    if (oTone.curve && oTone.curve !== this.aCurve) {
+      this.hold(5, this.oCurve)
+      oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA16F, CURVE_STEPS, 1, 0, oGl.RGBA, oGl.FLOAT, oTone.curve)
+      this.aCurve = oTone.curve
+    }
+    aUnits.forEach(([sName, oHeld], iUnit) => {
+      oGl.uniform1i(at(sName), iUnit)
+      this.hold(iUnit, oHeld)
+    })
+    oGl.uniform1i(at('uTurn'), 0)
+    oGl.uniform4f(at('uView'), oView.x, oView.y, oView.w, oView.h)
+    this.place(at, oDrawn, fAspect)
+    oGl.uniform1i(at('uAdjusts'), oTexture ? 0 : 1)
+    oGl.uniform4f(at('uPart'), oPart.x, oPart.y, oPart.w, oPart.h)
+    oGl.uniform1f(at('uOpacity'), oLook.opacity)
+    oGl.uniform1i(at('uBlend'), BLENDS.indexOf(oLook.blend))
+    const bSilent = isSilent(oTone)
+    oGl.uniform1i(at('uSilent'), bSilent ? 1 : 0)
+    if (!bSilent) this.dial(at, oTone, oLook.span ?? spanOf(oLook.box.w * fAspect, oLook.box.h), !!oAround)
+    oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
+  }
+  private dial(at: Program['at'], oTone: Tone, [fAcross, fDown]: [number, number], bAround: boolean): void {
+    const oGl = this.gl
+    const hold = (fValue: number, fLow: number, fHigh: number): number => Math.max(fLow, Math.min(fHigh, fValue))
+    oGl.uniform4f(at('uLight'), 2 ** hold(oTone.gain, -4, 4), 2 ** (-0.8 * hold(oTone.bright, -1.6, 1.6)), hold(oTone.contrast, -1.4, 1.8), hold(oTone.fade, 0, 1.3))
+    oGl.uniform4f(at('uLocal'), ...((bAround ? [hold(oTone.shadows, -1.5, 1.7), hold(oTone.highlights, -1.7, 1.5), hold(oTone.detail, -0.95, 2.6), hold(oTone.glow, 0, 1.3)] : [0, 0, 0, 0]) as [number, number, number, number]))
+    oGl.uniform4f(at('uChroma'), hold(oTone.saturation, -1, 2), hold(oTone.vibrance, -1, 1.8), hold(oTone.mono, 0, 1), oTone.curve ? 1 : 0)
+    // The temperature changes the colour of the light and not how much of it there is
+    const fWarm = hold(oTone.warm, -1.6, 1.6)
+    const fTint = hold(oTone.tint, -1.6, 1.6)
+    const aWhite = [Math.exp(fWarm * 0.34 + fTint * 0.14), Math.exp(fWarm * 0.03 - fTint * 0.2), Math.exp(-fWarm * 0.48 + fTint * 0.16)]
+    const fLight = aWhite[0] * 0.2126 + aWhite[1] * 0.7152 + aWhite[2] * 0.0722
+    oGl.uniform3f(at('uWhite'), aWhite[0] / fLight, aWhite[1] / fLight, aWhite[2] / fLight)
+    const aMix = [0.2126 + oTone.monoRed, 0.7152 + oTone.monoGreen, 0.0722 + oTone.monoBlue]
+    oGl.uniform3f(at('uMix'), aMix[0], aMix[1], aMix[2])
+    oGl.uniform3f(at('uLow'), oTone.lowRed, oTone.lowGreen, oTone.lowBlue)
+    oGl.uniform3f(at('uHigh'), oTone.highRed, oTone.highGreen, oTone.highBlue)
+    oGl.uniform4f(at('uFine'), hold(oTone.sharpen, 0, 1.6), hold(oTone.grain, 0, 1.4), hold(oTone.split, -1.5, 1.5), -hold(oTone.vignette, -1.2, 1.1))
+    const [fBlack, fWhite, fMiddle, ...aCast] = oTone.scan ?? [0, 1, 1, 1, 1, 1]
+    oGl.uniform4f(at('uLevels'), fBlack, fWhite, fMiddle, oTone.scan ? hold(oTone.fix, 0, 1) : 0)
+    oGl.uniform3f(at('uCast'), aCast[0], aCast[1], aCast[2])
+    oGl.uniform2f(at('uStep'), SHARP_STEP * fAcross, SHARP_STEP * fDown)
+    oGl.uniform2f(at('uGrid'), 1500 / fAcross, 1500 / fDown)
+    oGl.uniform1i(at('uHasBands'), oTone.bands ? 1 : 0)
+    if (oTone.bands) oGl.uniform3fv(at('uBands'), new Float32Array(oTone.bands))
+  }
+
+  private show(oFrom: Sheet, oView: Box, fAspect: number, oScreen: View['screen']): void {
+    const oGl = this.gl
+    const { program: oProgram, at } = this.program(SHOW)
     oGl.bindFramebuffer(oGl.FRAMEBUFFER, null)
-    oGl.useProgram(this.oShow.program)
-    const show = this.oShow.at
-    oGl.uniform1i(show('uTurn'), 1)
-    oGl.uniform1i(show('uLayer'), 0)
-    oGl.uniform1i(show('uMask'), 2)
-    oGl.uniform1i(show('uScreen'), oScreen ? 1 : 0)
+    oGl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    oGl.useProgram(oProgram)
+    oGl.uniform1i(at('uTurn'), 1)
+    oGl.uniform1i(at('uLayer'), 0)
+    oGl.uniform1i(at('uMask'), 2)
+    oGl.uniform1i(at('uScreen'), oScreen ? 1 : 0)
     this.hold(0, oFrom.texture)
     this.hold(2, this.oFull)
     if (oScreen) {
-      oGl.uniform4f(show('uView'), oView.x, oView.y, oView.w, oView.h)
-      oGl.uniform1f(show('uSquare'), oScreen.square)
-      oGl.uniform3f(show('uStage'), ...oScreen.stage)
-      oGl.uniform1i(show('uVeil'), oScreen.veil?.mask ? 1 : 0)
-      this.place(show, oScreen.veil ?? { look: { box: WHOLE } }, fAspect)
+      oGl.uniform4f(at('uView'), oView.x, oView.y, oView.w, oView.h)
+      oGl.uniform1f(at('uSquare'), oScreen.square)
+      oGl.uniform3f(at('uStage'), ...oScreen.stage)
+      oGl.uniform1i(at('uVeil'), oScreen.veil?.mask ? 1 : 0)
+      this.place(at, oScreen.veil ?? { look: { box: WHOLE } }, fAspect)
     }
     oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
   }
@@ -187,9 +319,9 @@ export class Renderer {
     this.gl.bindTexture(this.gl.TEXTURE_2D, oTexture)
   }
   /** Where a layer is and what part of it is hidden. */
-  private place(at: Program['at'], { look: oLook, mask: oMask }: { look: Pick<Look, 'box' | 'turn' | 'flipX' | 'flipY'>; mask?: Drawn['mask'] }, fAspect: number): void {
-    const [a, b, c, d, e, f] = intoLayer(oLook, fAspect)
-    this.gl.uniformMatrix3fv(at('uInto'), false, [a, b, 0, c, d, 0, e, f, 1])
+  private place(at: Program['at'], { look: oLook, mask: oMask }: { look: Stand; mask?: Drawn['mask'] }, fAspect: number): void {
+    const [a, b, c, d, e, f, g, h, i] = intoLayer(oLook, fAspect)
+    this.gl.uniformMatrix3fv(at('uInto'), false, [a, d, g, b, e, h, c, f, i])
     this.hold(2, oMask?.texture ?? this.oFull)
     this.gl.uniform1i(at('uInverse'), oMask?.inverse ? 1 : 0)
   }
@@ -200,11 +332,16 @@ export class Renderer {
   }
 
   dispose(): void {
-    this.dropSheets()
-    this.gl.deleteProgram(this.oLayer.program)
-    this.gl.deleteProgram(this.oShow.program)
-    this.gl.deleteTexture(this.oFull)
+    this.drop([...this.aSheets, ...this.aSmall])
+    for (const { program: oProgram } of this.mPrograms.values()) this.gl.deleteProgram(oProgram)
+    this.forget(this.oFull, this.oCurve)
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
     this.canvas.width = this.canvas.height = 1
   }
+}
+export const spanOf = (fWide: number, fHigh: number): [number, number] => [Math.max(fWide, fHigh) / fWide, Math.max(fWide, fHigh) / fHigh]
+/** Size of the small copy of a picture. */
+export function smallSize(iWide: number, iHigh: number): { w: number; h: number } {
+  const fScale = Math.min(1, SMALL / Math.max(iWide, iHigh))
+  return { w: Math.max(1, Math.round(iWide * fScale)), h: Math.max(1, Math.round(iHigh * fScale)) }
 }

@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import AdjustPanel from '../editor/AdjustPanel.vue'
+import CropPanel from '../editor/CropPanel.vue'
+import CropStage from '../editor/CropStage.vue'
+import CurveBox from '../editor/CurveBox.vue'
 import { canMove, setDesk, TOOLS, type ToolId } from '../editor/desk'
 import ExportSheet from '../editor/ExportSheet.vue'
+import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
 import LayerStack from '../editor/LayerStack.vue'
 import Stage from '../editor/Stage.vue'
+import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
 import { addLayer, aspectOf, changeLayer, copyOf, freeName, newId, photoLayer, placeInside, removeLayer } from '../project/model'
 import { takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
@@ -26,9 +31,25 @@ const iLife = ref(0)
 
 const oTool = computed(() => TOOLS.find(({ id: sId }) => sId === oDesk.tool)!)
 function choose(sTool: ToolId): void {
+  // Going to something else says yes to the crop: it can be undone, and losing it could not
+  if (oDesk.crop) endCrop(true)
   oDesk.tool = sTool
   oDesk.layerView = 'list'
+  oDesk.adjustView = 'dials'
   oDesk.apart = false
+  if (sTool === 'crop') oDesk.crop = startCrop(oSession.doc.value)
+}
+function endCrop(bApply: boolean): void {
+  const oDoc = oSession.doc.value
+  const oCrop = oDesk.crop && fitCrop(oDoc, oDesk.crop)
+  oDesk.crop = null
+  oDesk.tool = 'adjust'
+  if (bApply && oCrop && !isSameCrop(oDoc, oCrop)) oSession.edit(cropDoc(oDoc, oCrop), 'Recortar')
+  void nextTick(() => oStage.value?.fit(false))
+}
+function openExport(): void {
+  if (oDesk.crop) endCrop(true)
+  bExport.value = true
 }
 
 async function addPhotos(aFiles: File[]): Promise<void> {
@@ -56,6 +77,7 @@ function dropFiles(oEvent: DragEvent): void {
 const undo = (): void => void (oSession.undo() ?? say('No hay nada que deshacer'))
 const redo = (): void => void (oSession.redo() ?? say('No hay nada que rehacer'))
 async function leave(): Promise<void> {
+  if (oDesk.crop) endCrop(true)
   await oSession.flush()
   emit('leave')
 }
@@ -70,9 +92,14 @@ function key(oEvent: KeyboardEvent): void {
     oEvent.preventDefault()
     act()
   }
+  if (oDesk.crop) {
+    if (sKey === 'enter') run(() => endCrop(true))
+    else if (sKey === 'escape') run(() => endCrop(false))
+    return
+  }
   if (bCommand && sKey === 'z') return run(oEvent.shiftKey ? redo : undo)
   if (bCommand && sKey === 'y') return run(redo)
-  if (bCommand && sKey === 'e') return run(() => (bExport.value = true))
+  if (bCommand && sKey === 'e') return run(openExport)
   if (bCommand && sKey === '0') return run(() => oStage.value?.fit())
   if (bCommand && (sKey === '+' || sKey === '=')) return run(() => oStage.value?.zoomIn())
   if (bCommand && sKey === '-') return run(() => oStage.value?.zoomOut())
@@ -129,27 +156,31 @@ onBeforeUnmount(() => {
     <header>
       <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
       <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
-      <IconButton icon="undo" label="Deshacer" :disabled="!oSession.canUndo.value" @click="undo" />
-      <IconButton icon="redo" label="Rehacer" :disabled="!oSession.canRedo.value" @click="redo" />
+      <IconButton icon="undo" label="Deshacer" :disabled="!oSession.canUndo.value || !!oDesk.crop" @click="undo" />
+      <IconButton icon="redo" label="Rehacer" :disabled="!oSession.canRedo.value || !!oDesk.crop" @click="redo" />
       <IconButton icon="compare" label="Mantén pulsado para ver el original" :on="bOriginal" @pointerdown="bOriginal = true" @pointerup="bOriginal = false" @pointerleave="bOriginal = false" @pointercancel="bOriginal = false" @contextmenu.prevent />
-      <button type="button" class="export" @click="bExport = true">Exportar</button>
+      <button type="button" class="export" @click="openExport">Exportar</button>
     </header>
 
     <p v-if="oSession.state.value === 'failed'" class="unsaved" role="alert">No se ha podido guardar. Puede que no quede sitio ({{ oSession.why.value }}). <button type="button" @click="oSession.save()">Reintentar</button></p>
 
     <Stage :key="iLife" ref="stage" :original="bOriginal" @lost="iLife++">
-      <LayerStack v-if="oDesk.apart && oPreview" />
+      <CropStage v-if="oDesk.crop && oPreview" />
+      <LayerStack v-else-if="oDesk.apart && oPreview" />
+      <CurveBox v-else-if="oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
       <p v-if="bOriginal" class="flag">Original</p>
       <p v-if="bDropping" class="drop">Suelta aquí para añadirla como capa</p>
     </Stage>
 
     <div class="panel">
-      <AdjustPanel v-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
+      <CropPanel v-if="oDesk.crop" @done="endCrop" />
+      <FilterPanel v-else-if="oDesk.tool === 'filters'" />
+      <AdjustPanel v-else-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
       <section v-else-if="oTool.later" class="later" :aria-label="oTool.name">
         <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>
         <p>{{ oTool.later }}</p>
       </section>
-      <LayerPanel v-if="oDesk.wide || oDesk.tool === 'layers'" @photos="addPhotos" />
+      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop" @photos="addPhotos" />
     </div>
 
     <nav aria-label="Herramientas">

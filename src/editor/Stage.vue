@@ -3,10 +3,10 @@
    two fingers enlarge and turn; a tap with two undoes and with three does it again. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { follow, intoLayer } from '../engine/recipe'
-import { aspectOf, changeLayer, EMPTY_MASK, lookOf, type Layer, type Mask, type PhotoLayer, type Place, type Stroke } from '../project/model'
+import { aspectOf, changeLayer, cornersOf, EMPTY_MASK, isWide, lookOf, type Layer, type Mask, type PhotoLayer, type Place, type Stroke } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import { say, sayError } from '../ui/notice'
-import { canMove, isMasking, useDesk, usePreview, useSession } from './desk'
+import { canMove, isCropping, isMasking, useDesk, usePreview, useSession } from './desk'
 import { Preview } from './preview'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
 
@@ -35,16 +35,7 @@ const oFramed = computed<PhotoLayer | null>(() => {
   const oLayer = layer.value
   return canMove(oDesk) && oLayer?.kind === 'photo' && !oLayer.hidden && !(oLayer.locked && oSession.doc.value.layers[0] === oLayer) ? oLayer : null
 })
-const corners = (oLayer: PhotoLayer): Spot[] => {
-  const { box: oBox, turn: fTurn = 0 } = lookOf(oLayer, fAspect.value)
-  const { w, h } = oSession.doc.value
-  const oMiddle = { x: (oBox.x + oBox.w / 2) * w, y: (oBox.y + oBox.h / 2) * h }
-  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([iX, iY]) => {
-    const fX = (iX * oBox.w * w) / 2
-    const fY = (iY * oBox.h * h) / 2
-    return toStage(oCamera.value, oSession.doc.value, { x: (oMiddle.x + fX * Math.cos(fTurn) - fY * Math.sin(fTurn)) / w, y: (oMiddle.y + fX * Math.sin(fTurn) + fY * Math.cos(fTurn)) / h })
-  })
-}
+const corners = (oLayer: PhotoLayer): Spot[] => cornersOf(oLayer, fAspect.value).map((oSpot) => toStage(oCamera.value, oSession.doc.value, oSpot))
 const aCorners = computed(() => (oFramed.value ? corners(oFramed.value) : []))
 const oLockSpot = computed(() => {
   if (!aCorners.value.length) return null
@@ -62,7 +53,7 @@ function look(oTo: Camera, bSmooth = false): void {
   cancelAnimationFrame(iMoving)
   const put = (oNext: Camera): void => {
     oCamera.value = oNext
-    if (oPreview.value) {
+    if (oPreview.value && !isCropping(oDesk)) {
       oPreview.value.camera = oNext
       oPreview.value.paintSoon()
     }
@@ -238,6 +229,8 @@ function up(oEvent: PointerEvent): void {
     oGuides.value = {}
     oRamp.value = null
     oSession.settle()
+    // Smaller than whole is of no use to anyone: it goes back to its place
+    if (!bFitted.value && !oDesk.wide && oCamera.value.zoom < fitCamera(oSession.doc.value, oStage.value).zoom * 1.06) fit()
   }
   // The finger that stays does not go on with what two were doing
   oAct = { kind: 'rest' }
@@ -267,7 +260,7 @@ let oWatcher: ResizeObserver | undefined
 onMounted(() => {
   const oShade = getComputedStyle(oRoot.value!).getPropertyValue('--stage-tone').split(',').map(Number) as [number, number, number]
   try {
-    oPreview.value = new Preview(oCanvas.value!, oShade, { missing: (sWhy) => say(sWhy, true), lost: () => emit('lost'), ready: () => (bLoading.value = oPreview.value?.loading ?? false) })
+    oPreview.value = new Preview(oCanvas.value!, oShade, { missing: (sWhy) => say(sWhy, true), lost: () => emit('lost'), ready: () => (bLoading.value = oPreview.value?.loading ?? false) }, isWide(oSession.doc.value))
   } catch (oError) {
     sayError(oError)
     return
@@ -282,6 +275,8 @@ onMounted(() => {
   })
   oWatcher.observe(oRoot.value!)
   oPreview.value.show(oSession.doc.value)
+  // A stage that is new in the middle of a crop starts it again
+  if (oDesk.crop) oDesk.crop = { ...oDesk.crop }
   bLoading.value = oPreview.value.loading
   addEventListener('keydown', holdSpace)
   addEventListener('keyup', holdSpace)
@@ -327,7 +322,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
     <canvas ref="canvas" role="img" :aria-label="`${oSession.name.value}, ${oSession.doc.value.w} por ${oSession.doc.value.h} píxeles`" />
     <p v-if="bLoading" class="wait" role="status">Abriendo la foto…</p>
 
-    <template v-if="!original">
+    <template v-if="!original && !oDesk.crop">
       <svg v-if="aCorners.length || oRamp || oGuides.x !== undefined || oGuides.y !== undefined" class="lines" aria-hidden="true" :width="oStage.w" :height="oStage.h">
         <polygon v-if="aCorners.length" :points="aCorners.map((oCorner) => `${oCorner.x},${oCorner.y}`).join(' ')" :class="{ still: oFramed?.locked }" />
         <line v-if="oGuides.x !== undefined" :x1="oCamera.x + oGuides.x * oSession.doc.value.w * oCamera.zoom" :x2="oCamera.x + oGuides.x * oSession.doc.value.w * oCamera.zoom" y1="0" :y2="oStage.h" />

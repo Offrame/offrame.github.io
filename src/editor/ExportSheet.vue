@@ -5,8 +5,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import { composePhoto, release, type PhotoType, type SourceLayer } from '../engine/export-photo'
 import { maskSheet } from '../engine/mask'
 import { Renderer } from '../engine/renderer'
-import { dressJpeg, only, type FactId, type Facts } from '../project/facts'
-import { aspectOf, lookOf, sheetRatio, type Doc } from '../project/model'
+import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
+import { aspectOf, isWide, lookOf, sheetRatio, type Doc } from '../project/model'
 import { fileName, notesOf, openPhoto } from '../project/photos'
 import Dialog from '../ui/Dialog.vue'
 import { say, sayError } from '../ui/notice'
@@ -21,11 +21,11 @@ const FORMATS: { type: PhotoType; name: string; hint: string }[] = [
   { type: 'image/webp', name: 'WebP', hint: 'Como el JPG, pero pesa menos.' },
 ]
 const QUALITIES = [{ name: 'Máxima', value: 0.98 }, { name: 'Alta', value: 0.92 }, { name: 'Media', value: 0.8 }, { name: 'Ligera', value: 0.6 }]
-const FACTS: { id: FactId; name: string }[] = [{ id: 'place', name: 'Lugar donde se hizo' }, { id: 'date', name: 'Fecha y hora' }, { id: 'phone', name: 'Modelo de móvil' }]
+const FACTS: { id: FactId; name: string }[] = [{ id: 'place', name: 'Lugar donde se hizo' }, { id: 'phone', name: 'Modelo de móvil' }]
 
 // How it was done last time. It says nothing about any photo
 const SHELF = 'offrame.export'
-const oChoice = reactive({ type: 'image/jpeg' as PhotoType, quality: 1, keep: ['date'] as FactId[], ...remembered() })
+const oChoice = reactive({ type: 'image/jpeg' as PhotoType, quality: 1, keep: [] as FactId[], ...remembered() })
 function remembered(): object {
   try {
     return JSON.parse(localStorage.getItem(SHELF) ?? '{}')
@@ -75,7 +75,7 @@ async function make(bAgain: boolean): Promise<void> {
       oPage = null
       fDone.value = 0
       const oSize = aSizes.value[iSize.value]
-      const oRenderer = new Renderer()
+      const oRenderer = new Renderer(undefined, isWide(oSession.doc.value))
       try {
         const oMade = await composePhoto(oRenderer, sourcesOf(oSession.doc.value), { w: oSize.w, h: oSize.h }, undefined, (fShare) => iMine === iRound && (fDone.value = fShare * 0.9), oStop.signal)
         if (iMine !== iRound) return release(oMade)
@@ -95,7 +95,7 @@ async function make(bAgain: boolean): Promise<void> {
     }
     fDone.value = 0.92
     let oBlob = await oPage.convertToBlob({ type: oChoice.type, quality: QUALITIES[oChoice.quality].value })
-    if (bWhite) oBlob = await dressJpeg(oBlob, only(oFacts.value, oChoice.keep))
+    if (bWhite) oBlob = await dressJpeg(oBlob, { ...only(oFacts.value, oChoice.keep), ...momentOf(new Date()) })
     if (iMine !== iRound) return
     fDone.value = 1
     oReady.value = new File([oBlob], fileName(oSession.name.value, oChoice.type), { type: oChoice.type })
@@ -173,12 +173,13 @@ async function save(): Promise<void> {
     <p v-else class="fixed">PNG guarda siempre sin pérdida.</p>
 
     <h3>Datos que lleva la foto</h3>
-    <div v-if="oChoice.type === 'image/jpeg' && aFacts.length" class="facts">
+    <div v-if="oChoice.type === 'image/jpeg'" class="facts">
+      <p><span>Fecha y hora</span><b>La de ahora</b></p>
       <button v-for="oOne in aFacts" :key="oOne.id" type="button" role="switch" :aria-checked="oChoice.keep.includes(oOne.id)" @click="toggleFact(oOne.id)">
         <span>{{ oOne.name }}</span><b :class="{ gone: !oChoice.keep.includes(oOne.id) }">{{ oChoice.keep.includes(oOne.id) ? 'Se conserva' : 'Se quita' }}</b>
       </button>
     </div>
-    <p v-else class="fixed">{{ aFacts.length ? 'En este formato salen todos borrados.' : 'Tu foto no dice ni dónde, ni cuándo, ni con qué se hizo.' }}</p>
+    <p v-else class="fixed">En este formato no lleva ninguno.</p>
 
     <p v-if="sFailed" class="failed" role="alert">{{ sFailed }}</p>
     <button type="button" class="go" :disabled="!oReady" @click="save">
@@ -199,7 +200,7 @@ h3 { margin-top: var(--s-1); font-size: var(--t-body); font-weight: 700; }
 .title { display: flex; align-items: baseline; justify-content: space-between; }
 .title span, .hint, .fixed { font-size: var(--t-small); color: #cfcfcf; font-variant-numeric: tabular-nums; }
 .fixed { min-height: 24px; }
-.facts button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; border-top: 1px solid #444; text-align: left; }
+.facts > * { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; border-top: 1px solid #444; text-align: left; }
 .facts b { font-size: 0.9375rem; font-weight: 650; }
 .gone { color: var(--accent-soft); }
 .failed { color: var(--bad); font-size: var(--t-small); }

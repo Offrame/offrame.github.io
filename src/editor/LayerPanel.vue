@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /* The layers, with the one in front at the top, as in any program of this kind. */
 import { computed, reactive, ref, watch } from 'vue'
+import { filterById } from '../engine/filters'
 import { isPlain, type Blend } from '../engine/recipe'
 import { addLayer, adjustLayer, aspectOf, BLEND_LIST, BLEND_TEXT, changeLayer, copyOf, coverWidth, EMPTY_MASK, freeName, heightOf, KIND_TEXT, moveLayer, removeLayer, type Layer, type Mask, type Place } from '../project/model'
 import Icon from '../ui/Icon.vue'
@@ -24,7 +25,7 @@ const sNaming = ref('')
 
 /** What is particular about a layer. When there is nothing, what kind it is. */
 function detail(oOne: Layer): string {
-  const aWords = [oOne.blend !== 'normal' && BLEND_TEXT[oOne.blend], oOne.opacity < 100 && `${oOne.opacity} %`, oOne.mask && 'con máscara', oOne.kind === 'photo' && !isPlain(oOne.recipe) && 'ajustada'].filter(Boolean)
+  const aWords = [oOne.blend !== 'normal' && BLEND_TEXT[oOne.blend], oOne.opacity < 100 && `${oOne.opacity} %`, oOne.filter && (oOne.filter.own?.name ?? filterById(oOne.filter.id)?.name), oOne.mask && 'con máscara', oOne.kind === 'photo' && !isPlain(oOne.recipe) && 'ajustada'].filter(Boolean)
   return aWords.length ? aWords.join(', ') : oOne.name.startsWith(KIND_TEXT[oOne.kind]) ? '' : KIND_TEXT[oOne.kind]
 }
 const change = (oOne: Layer, oChange: Parameters<typeof changeLayer>[2], sLabel: string, sJoin = ''): void => oSession.edit(changeLayer(doc.value, oOne.id, oChange), sLabel, sJoin && `${sJoin} ${oOne.id}`)
@@ -88,7 +89,8 @@ function rename(oOne: Layer, oEvent: Event): void {
 }
 const setBlend = (sBlend: Blend): void => oLayer.value && change(oLayer.value, { blend: sBlend }, `Mezcla: ${BLEND_TEXT[sBlend].toLowerCase()}`)
 
-const sSide = ref<'size' | 'turn'>('size')
+const sSide = ref<'size' | 'turn' | 'leanX' | 'leanY'>('size')
+const SIDES = [{ id: 'size', name: 'Tamaño' }, { id: 'turn', name: 'Giro' }, { id: 'leanX', name: 'Inclinar' }, { id: 'leanY', name: 'Ladear' }] as const
 const place = computed(() => (oLayer.value?.kind === 'photo' ? oLayer.value.place : null))
 const setPlace = (oChange: Partial<Place>, sLabel: string, sJoin = ''): void => {
   if (place.value && oLayer.value) change(oLayer.value, { place: { ...place.value, ...oChange } } as Partial<Layer>, sLabel, sJoin)
@@ -178,8 +180,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
     <template v-else-if="oDesk.layerView === 'place' && place">
       <header><h2>Colocar</h2><span class="whom">{{ oLayer.name }}</span><button type="button" class="done" @click="oDesk.layerView = 'list'">Listo</button></header>
       <div class="strip acts">
-        <button type="button" :aria-pressed="sSide === 'size'" @click="sSide = 'size'">Tamaño</button>
-        <button type="button" :aria-pressed="sSide === 'turn'" @click="sSide = 'turn'">Giro</button>
+        <button v-for="oOne in SIDES" :key="oOne.id" type="button" :aria-pressed="sSide === oOne.id" @click="sSide = oOne.id">{{ oOne.name }}</button>
         <span class="gap" />
         <button type="button" @click="setPlace({ x: 0.5, y: 0.5 }, 'Centrar')">Centrar</button>
         <button type="button" @click="whole">Encajar</button>
@@ -190,6 +191,9 @@ watch([oLayer, () => oLayer.value?.locked], () => {
       <div class="line">
         <template v-if="sSide === 'size'">
           <Ruler label="Tamaño" :value="Math.round(place.w * 100)" :min="3" :max="300" :rest="100" unit=" %" @change="setPlace({ w: $event / 100 }, 'Cambiar el tamaño', 'size')" @done="oSession.settle()" /><b>{{ Math.round(place.w * 100) }} %</b>
+        </template>
+        <template v-else-if="sSide !== 'turn'">
+          <Ruler :key="sSide" :label="sSide === 'leanX' ? 'Inclinar' : 'Ladear'" :value="Math.round((place[sSide] ?? 0) * 100)" @change="setPlace({ [sSide]: $event / 100 }, 'Inclinar la capa', sSide)" @done="oSession.settle()" /><b>{{ Math.round((place[sSide] ?? 0) * 100) }}</b>
         </template>
         <template v-else>
           <Ruler label="Giro" :value="degrees" :min="-180" :max="180" unit="°" @change="setPlace({ turn: snapTurn(($event * Math.PI) / 180, 0.02) }, 'Girar', 'turn')" @done="oSession.settle()" /><b>{{ degrees }}°</b>

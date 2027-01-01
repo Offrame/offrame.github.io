@@ -5,7 +5,10 @@
 """
 import base64
 import io
+import re
 import sys
+import tempfile
+from datetime import datetime, timedelta
 import time
 from pathlib import Path
 
@@ -22,7 +25,7 @@ KEPT = """async () => {
   const oBase = await new Promise((fnDone) => { const o = indexedDB.open('offrame'); o.onsuccess = () => fnDone(o.result) })
   const all = (s) => new Promise((fnDone) => { const o = oBase.transaction(s).objectStore(s).getAll(); o.onsuccess = () => fnDone(o.result) })
   const mFound = {}
-  for (const s of ['cards', 'projects', 'pictures']) {
+  for (const s of ['cards', 'projects', 'pictures', 'filters']) {
     const aKept = await all(s)
     mFound[s] = { count: aKept.length, text: aKept.map((o) => new TextDecoder('latin1').decode(o.data)).join('') }
   }
@@ -89,6 +92,49 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Cálido').click()
     oPage.get_by_role('slider', name='Cálido').fill('60')
     shot('2-ajustar')
+    oPage.get_by_role('button', name='HSL').click()
+    oPage.get_by_role('radio', name='Azul').click()
+    oPage.get_by_role('slider', name='Azul: Tono').fill('-40')
+    oPage.get_by_role('button', name='Listo').click()
+    oPage.get_by_role('button', name='Curva').click()
+    oBox = oPage.locator('.curve').bounding_box()
+    oPage.mouse.click(oBox['x'] + 60, oBox['y'] + 190)
+    expect(oPage.locator('.curve circle')).to_have_count(3)
+    oPage.get_by_role('button', name='Listo').click()
+    oPage.get_by_role('tab', name='Iluminación').click()
+    oPage.get_by_role('button', name='Corregir').click()
+    oPage.get_by_role('slider', name='Corregir').fill('50')
+    oPage.get_by_role('tab', name='Detalles').click()
+    oPage.get_by_role('button', name='Claridad').click()
+    oPage.get_by_role('slider', name='Claridad').fill('45')
+
+    # A filter on top, and one of their own made from all of it that looks the same
+    oPage.get_by_role('button', name='Filtros').click()
+    oPage.get_by_role('button', name='Hierro').click()
+    oPage.get_by_role('slider', name='Intensidad del filtro').fill('60')
+    oPage.wait_for_timeout(600)
+    shot('2-filtros')
+    look = lambda: Image.open(io.BytesIO(oPage.locator('.stage').screenshot())).convert('RGB')
+    oWith = look()
+    oPage.get_by_role('tab', name='Míos').click()
+    oPage.get_by_role('button', name='Guardar', exact=True).click()
+    oPage.get_by_label('Nombre del filtro').fill('Prueba')
+    oPage.get_by_role('button', name='Guardar', exact=True).last.click()
+    expect(oPage.get_by_role('button', name='Prueba')).to_be_visible()
+    oPage.wait_for_timeout(2200)
+    fApart = sum(ImageStat.Stat(ImageChops.difference(oWith, look())).mean) / 3
+    assert fApart < 0.3, f'Keeping a filter has changed the photo: {fApart}'
+
+    # Cropping, which can be opened again
+    oPage.get_by_role('button', name='Recortar').click()
+    oPage.get_by_role('radio', name='4:5').click()
+    oPage.get_by_role('button', name='Enderezar').click()
+    oPage.get_by_role('slider', name='Enderezar').fill('40')
+    shot('2-recortar')
+    oPage.get_by_role('button', name='Aplicar').click()
+    w, h = Image.open(sPhoto).size
+    iCutW, iCutH = map(int, re.findall(r'(\d+) por (\d+)', oPage.locator('.stage canvas').get_attribute('aria-label'))[0])
+    assert abs(iCutW / iCutH - 0.8) < 0.01 and iCutW < w, (iCutW, iCutH)
 
     # Layers: two more photos, moved with two fingers, mixed and with a mask
     oPage.get_by_role('button', name='Capas').click()
@@ -143,7 +189,7 @@ with sync_playwright() as p:
     shot('5-exportar')
     aOut, sName = saved_photo(oPage)
     oOut = Image.open(io.BytesIO(aOut))
-    assert oOut.size == Image.open(sPhoto).size and sName == f'{Path(sPhoto).stem}.jpg', (oOut.size, sName)
+    assert oOut.size == (iCutW, iCutH) and sName == f'{Path(sPhoto).stem}.jpg', (oOut.size, sName)
     iHigh = round(oSeen.width * oOut.height / oOut.width)
     iTop = round((oSeen.height - iHigh) / 2)
     oSmall = oOut.convert('RGB').resize((oSeen.width, iHigh), Image.LANCZOS)
@@ -153,6 +199,8 @@ with sync_playwright() as p:
     assert fApart < 3, fApart
     mExif = oOut.getexif()
     assert not mExif.get_ifd(0x8825) and 0x0110 not in mExif, 'It still says where or with what it was taken'
+    oTaken = datetime.strptime(mExif.get_ifd(0x8769)[0x9003], '%Y:%m:%d %H:%M:%S')
+    assert abs(datetime.now() - oTaken) < timedelta(minutes=3), oTaken
 
     # Closing the app loses nothing, not even the way back
     oPage.wait_for_timeout(900)
@@ -170,14 +218,17 @@ with sync_playwright() as p:
         oPage.get_by_role('button', name='Deshacer').click()
     oPage.get_by_role('button', name='Capas').click()
     expect(oPage.locator('.list li').first).not_to_contain_text('con máscara')
+    oPage.get_by_role('button', name='Filtros').click()
+    oPage.get_by_role('tab', name='Míos').click()
+    expect(oPage.get_by_role('button', name='Prueba')).to_be_visible()
     oPage.get_by_role('button', name='Guardar y volver al menú').click()
 
     # What is kept says nothing to whoever looks at it from outside
     mKept = oPage.evaluate(KEPT)
     assert mKept['cards']['count'] == 1 and mKept['pictures']['count'] == 3, {s: mKept[s]['count'] for s in ('cards', 'projects', 'pictures')}
     assert mKept['readable'] is False, 'The key can be taken out'
-    for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone'):
-        assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures')), sClue
+    for sClue in ('JFIF', 'Exif', 'RIFF', 'data:image', Path(sPhoto).stem, 'layers', 'iPhone', 'Prueba'):
+        assert all(sClue not in mKept[s]['text'] for s in ('cards', 'projects', 'pictures', 'filters')), sClue
     print('Kept sealed: nothing can be read from outside')
 
     # Copies are their own, and deleting leaves nothing behind
@@ -197,7 +248,26 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Borrar todo').click()
     oPage.get_by_role('button', name='Borrar todo para siempre').click()
     expect(oPage.get_by_text('0 proyectos guardados')).to_be_visible()
-    assert sum(oPage.evaluate(KEPT)[s]['count'] for s in ('cards', 'projects', 'pictures')) == 0
+    assert sum(oPage.evaluate(KEPT)[s]['count'] for s in ('cards', 'projects', 'pictures', 'filters')) == 0
+
+    # The livelier colours of a phone come out as they went in
+    LIVELY = (20, 200, 180)
+    oP3 = Path(tempfile.mkdtemp()) / 'viva.jpg'
+    oP3.write_bytes(base64.b64decode(oPage.evaluate("""async (c) => {
+      const oCanvas = new OffscreenCanvas(400, 500), oPen = oCanvas.getContext('2d', { colorSpace: 'display-p3' })
+      oPen.fillStyle = `color(display-p3 ${c[0] / 255} ${c[1] / 255} ${c[2] / 255})`; oPen.fillRect(0, 0, 400, 500)
+      const oBlob = await oCanvas.convertToBlob({ type: 'image/jpeg', quality: 1 })
+      return new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(oBlob) })
+    }""", list(LIVELY))))
+    oPage.get_by_role('button', name='Volver al menú').click()
+    oPage.get_by_label('Foto: abrir una foto').set_input_files(oP3)
+    oPage.get_by_role('button', name='Exportar').click()
+    aOut, _ = saved_photo(oPage)
+    oOut = Image.open(io.BytesIO(aOut))
+    assert b'P3' in oOut.info.get('icc_profile', b'').replace(b'\0', b''), 'The photo does not say that its colours are the lively ones'
+    assert max(abs(a - b) for a, b in zip(oOut.convert('RGB').getpixel((200, 250)), LIVELY)) <= 3, oOut.convert('RGB').getpixel((200, 250))
+    print('Lively colours come out as they went in')
+
     print('Errors in the console:', aErrors)
     assert not aErrors
     oBrowser.close()

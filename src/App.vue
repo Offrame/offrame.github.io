@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { tryWide } from './engine/colour'
+import { WHOLE } from './engine/recipe'
+import { Renderer } from './engine/renderer'
+import { SILENT } from './engine/tone'
 import { newId } from './project/model'
 import { projectName, takePhoto } from './project/photos'
 import { Session } from './project/session'
@@ -13,6 +17,13 @@ import { notice, say, sayError } from './ui/notice'
 type Screen = 'menu' | 'projects' | 'privacy' | 'lab' | 'editor'
 const sScreen = ref<Screen>('menu')
 const oSession = shallowRef<Session | null>(null)
+/** Asked before the first photo is opened: whether the colours of a phone come through whole. */
+const askColours = (): Promise<boolean> =>
+  tryWide((oPicture) => {
+    const oRenderer = new Renderer(new OffscreenCanvas(oPicture.width, oPicture.height), true)
+    oRenderer.draw([{ texture: oRenderer.upload(oPicture), look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT } }])
+    return oRenderer.canvas as OffscreenCanvas
+  })
 const bOpening = ref(false)
 
 /** The light of the menu goes off when a photo is opened, and comes back when it is left. */
@@ -29,6 +40,7 @@ async function open(work: () => Promise<Session>): Promise<void> {
   if (bOpening.value) return
   bOpening.value = true
   try {
+    await askColours()
     oSession.value = await work()
     go('editor')
   } catch (oError) {

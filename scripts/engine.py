@@ -9,6 +9,8 @@ ENGINE = """async () => {
   const { exportPhoto, composePhoto } = await import('/src/engine/export-photo.ts')
   const { Renderer } = await import('/src/engine/renderer.ts')
   const { BLENDS, PLAIN, WHOLE } = await import('/src/engine/recipe.ts')
+  const { mix, toneOf } = await import('/src/engine/tone.ts')
+  const { FILTERS } = await import('/src/engine/filters.ts')
   const { maskSheet } = await import('/src/engine/mask.ts')
   const W = 2600, H = 2300
   // Noise shows any seam, shift or resampling between pieces
@@ -41,7 +43,7 @@ ENGINE = """async () => {
   const DIVIDE = ['color-dodge', 'color-burn']
   const mean = (a, b) => { let fSum = 0; for (let i = 0; i < a.length; i++) fSum += Math.abs(a[i] - b[i]); return Number((fSum / a.length).toFixed(3)) }
   const oRenderer = new Renderer(), oOut = { w: W, h: H, type: 'image/png' }, mResult = {}
-  const layer = (oCanvas, oLook = {}) => ({ open: () => createImageBitmap(oCanvas), look: { box: WHOLE, opacity: 1, blend: 'normal', recipe: PLAIN, ...oLook } })
+  const layer = (oCanvas, oLook = {}) => ({ open: () => createImageBitmap(oCanvas), look: { box: WHOLE, opacity: 1, blend: 'normal', tone: toneOf(PLAIN), ...oLook } })
   const make = async (...aLayers) => read(await exportPhoto(oRenderer, aLayers, oOut))
   mResult.same = worst(await make(layer(oBack)), pixels(oBack))
   mResult.transparent = worst(await make(layer(oThin)), pixels(oThin))
@@ -70,9 +72,31 @@ ENGINE = """async () => {
   const aLeft = await masked(false), aRight = await masked(true)
   mResult.mask = [at(aLeft, 400, 1200), at(aLeft, 2200, 1200), at(aRight, 400, 1200), at(aRight, 2200, 1200)].join()
   // An adjustment changes what is under it and nothing where there is nothing
-  const aTuned = await make(layer(oThin), { look: { box: WHOLE, opacity: 1, blend: 'normal', recipe: { ...PLAIN, saturation: -100 } } })
+  const aTuned = await make(layer(oThin), { look: { box: WHOLE, opacity: 1, blend: 'normal', tone: toneOf({ ...PLAIN, saturation: -100 }) } })
   let bGrey = true; for (let i = 0; i < aTuned.length; i += 40) if (aTuned[i + 3] === 255 && Math.abs(aTuned[i] - aTuned[i + 2]) > 1) bGrey = false
   mResult.adjustment = bGrey && at(aTuned, 100, 100) === 0
+  // The controls that look around give the same with few pieces as with many: no seam can be seen
+  const oWide = new OffscreenCanvas(1400, 1000); oWide.getContext('2d').drawImage(clouds(200), 0, 0); const oPen = oWide.getContext('2d'); oPen.fillStyle = '#fff'; for (let i = 0; i < 60; i++) { oPen.fillStyle = i % 2 ? '#111' : '#eee'; oPen.fillRect((i * 97) % 1380, (i * 61) % 980, 14, 30) }
+  const oStrong = toneOf({ ...PLAIN, sharpen: 90, clarity: 60, split: 100, shadow: 50, highlights: -40, glow: 30, vignette: 30 })
+  const look = (oTone) => ({ box: WHOLE, opacity: 1, blend: 'normal', tone: oTone })
+  const sized = async (aLayers, iSide) => { const oPage = await composePhoto(oRenderer, aLayers, { w: 1400, h: 1000 }, '#fff', undefined, undefined, iSide); return oPage.getContext('2d').getImageData(0, 0, 1400, 1000).data }
+  for (const [sName, aLayers] of [['seams in a photo', [{ open: () => createImageBitmap(oWide), look: look(oStrong) }]], ['seams in an adjustment', [{ open: () => createImageBitmap(oWide), look: look(toneOf(PLAIN)) }, { look: look(oStrong) }]]]) {
+    const aFew = await sized(aLayers, 2048), aMany = await sized(aLayers, 260)
+    let iMost = 0; for (let i = 0; i < aFew.length; i++) iMost = Math.max(iMost, Math.abs(aFew[i] - aMany[i]))
+    mResult[sName] = iMost
+  }
+  // An adjustment over a photo does what the same adjustment in the photo does
+  const aIn = await sized([{ open: () => createImageBitmap(oWide), look: look(oStrong) }], 2048), aOver = await sized([{ open: () => createImageBitmap(oWide), look: look(toneOf(PLAIN)) }, { look: look(oStrong) }], 2048)
+  mResult['adjustment over or inside, turned'] = mean(aIn, aOver)
+  // No filter leaves anything that is not a colour, nor paints everything of one
+  const oTry = new Renderer(new OffscreenCanvas(64, 64)), oSmall = new OffscreenCanvas(64, 64); oSmall.getContext('2d').drawImage(oWide, 0, 0, 64, 64)
+  const oTexture = oTry.upload(oSmall); const aFlat = []
+  for (const { filters } of FILTERS) for (const { name, tone } of filters) {
+    oTry.draw([{ texture: oTexture, look: look(mix([tone, 1])) }]); const oRead = new OffscreenCanvas(64, 64).getContext('2d'); oRead.drawImage(oTry.canvas, 0, 0)
+    const aLight = Array.from(oRead.getImageData(0, 0, 64, 64).data).filter((_, i) => i % 4 === 1); if (Math.max(...aLight) - Math.min(...aLight) < 90) aFlat.push(name)
+  }
+  mResult.flat = aFlat.join()
+  oTry.dispose()
   oRenderer.dispose()
   return mResult
 }"""
@@ -86,7 +110,8 @@ with sync_playwright() as p:
         print(f'{sName}: {oValue}')
     assert mFound.pop('mask') == '0,255,255,0'
     assert mFound.pop('adjustment') is True
+    assert mFound.pop('flat') == ''
     for sName, fValue in mFound.items():
-        assert fValue <= (20 if sName.endswith('pixels off') else 0.5 if 'turned' in sName or 'color-' in sName or sName in ('enlarged', 'shrunk') else 3), (sName, fValue)
+        assert fValue <= (20 if sName.endswith('pixels off') else 0.5 if 'turned' in sName or 'color-' in sName or sName in ('enlarged', 'shrunk') else 8 if sName.startswith('seams') else 3), (sName, fValue)
     oBrowser.close()
 print('OK')

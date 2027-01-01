@@ -1,8 +1,9 @@
 /* The five checks. Each one does what the real app will do, at the size it will do it. */
 
 import { exportPhoto, type SourceLayer } from '../engine/export-photo'
-import { BLENDS, PLAIN, WHOLE, type Box, type Look } from '../engine/recipe'
-import { Renderer } from '../engine/renderer'
+import { BLENDS, PLAIN, WHOLE, type Box } from '../engine/recipe'
+import { Renderer, type Look } from '../engine/renderer'
+import { mix, toneOf } from '../engine/tone'
 import type { Result } from './journal'
 import { collageVerdict, layersVerdict, photoVerdict, videoVerdict, worst, type Facts, type Verdict } from './verdict'
 
@@ -32,7 +33,7 @@ function dragControl(oRenderer: Renderer, aLayers: { texture: WebGLTexture; look
   for (let iStep = 0; iStep < iSteps; iStep++) {
     const fStart = now()
     const iAmount = Math.round(Math.sin(iStep / 6) * 80)
-    oRenderer.draw(aLayers.map((oLayer) => ({ ...oLayer, look: { ...oLayer.look, recipe: { ...oLayer.look.recipe, contrast: iAmount } } })))
+    oRenderer.draw(aLayers.map((oLayer) => ({ ...oLayer, look: { ...oLayer.look, tone: mix([oLayer.look.tone, 1], [{ contrast: iAmount / 100, vibrance: 0.2, sharpen: 0.3 }, 1]) } })))
     oRenderer.settle()
     aSpent.push(now() - fStart)
   }
@@ -55,12 +56,12 @@ export async function checkPhoto(oFile: Blob, tell: Progress): Promise<Outcome> 
     oRenderer.resize(oScreen.w, oScreen.h)
     const oTexture = oRenderer.upload(oPreview)
     oPreview.close()
-    const oLook: Look = { box: WHOLE, opacity: 1, blend: 'normal', recipe: { ...PLAIN } }
+    const oLook: Look = { box: WHOLE, opacity: 1, blend: 'normal', tone: toneOf(PLAIN) }
     const fFrame = dragControl(oRenderer, [{ texture: oTexture, look: oLook }])
     oRenderer.forget(oTexture)
     tell(0.4, 'Exportando a tamaño completo')
     const fExport = now()
-    const oOutput = await exportPhoto(oRenderer, [{ open: () => createImageBitmap(oFile), look: { ...oLook, recipe: { ...PLAIN, contrast: 20, warmth: 15, vignette: 25 } } }], { ...oSize, type: 'image/jpeg', quality: 0.92 }, (fDone) => tell(0.4 + fDone * 0.55, 'Exportando a tamaño completo'))
+    const oOutput = await exportPhoto(oRenderer, [{ open: () => createImageBitmap(oFile), look: { ...oLook, tone: toneOf({ ...PLAIN, contrast: 20, warmth: 15, vignette: 25, clarity: 20 }) } }], { ...oSize, type: 'image/jpeg', quality: 0.92 }, (fDone) => tell(0.4 + fDone * 0.55, 'Exportando a tamaño completo'))
     const fExported = round((now() - fExport) / 1000)
     const iMillions = Math.round((oSize.w * oSize.h) / 1e6)
     return {
@@ -80,7 +81,7 @@ const tenLooks = (): Look[] =>
     box: iLayer ? { x: 0.04 + ((iLayer - 1) % 3) * 0.32, y: 0.04 + Math.floor((iLayer - 1) / 3) * 0.32, w: 0.4, h: 0.4 } : WHOLE,
     opacity: iLayer ? 0.8 : 1,
     blend: iLayer ? BLENDS[iLayer % BLENDS.length] : 'normal',
-    recipe: { ...PLAIN, saturation: iLayer * 8, warmth: iLayer % 2 ? 20 : -20 },
+    tone: toneOf({ ...PLAIN, saturation: iLayer * 8, warmth: iLayer % 2 ? 20 : -20 }),
   }))
 
 export async function checkLayers(oFile: Blob, tell: Progress): Promise<Outcome> {

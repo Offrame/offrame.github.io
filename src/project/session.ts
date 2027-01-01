@@ -54,7 +54,7 @@ export class Session {
   static start(sId: string, sName: string, oPicture: FreshPicture): Session {
     // Without this, the browser may make room by deleting what is not used often
     void navigator.storage?.persist?.()
-    const oDoc = newDoc(oPicture.id, oPicture.note.w, oPicture.note.h)
+    const oDoc = newDoc(oPicture.id, oPicture.note.w, oPicture.note.h, oPicture.note.lively)
     const oSession = new Session(sId, sName, Date.now(), new History([{ doc: oDoc, label: 'Abrir la foto' }]))
     oSession.saveSoon()
     return oSession

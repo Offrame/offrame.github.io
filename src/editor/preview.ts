@@ -1,20 +1,37 @@
 /* What is seen while editing. It works with copies of the photos at the size of the screen; when the view is
    enlarged and the hand stops, it brings the piece that is seen from the original, so that it is sharp. */
 
+import { penOf } from '../engine/colour'
+import { aroundOf } from '../engine/export-photo'
 import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
-import { Renderer, type Drawn } from '../engine/renderer'
+import { Renderer, type Around, type Drawn } from '../engine/renderer'
+import { scanOf } from '../engine/tone'
 import { aspectOf, lookOf, sheetRatio, type Doc, type Layer, type Mask, type Stroke } from '../project/model'
 import { openPhoto } from '../project/photos'
 import { viewOf, type Camera, type Size } from './view'
 
 const COPY_SIDE = 2048
+export const SQUARE = 156
+function squareOf(oFrom: OffscreenCanvas | HTMLCanvasElement, bWide: boolean): HTMLCanvasElement {
+  const oSquare = document.createElement('canvas')
+  oSquare.width = oSquare.height = SQUARE
+  const iSide = Math.min(oFrom.width, oFrom.height)
+  penOf(oSquare, bWide).drawImage(oFrom, (oFrom.width - iSide) / 2, (oFrom.height - iSide) / 2, iSide, iSide, 0, 0, SQUARE, SQUARE)
+  return oSquare
+}
 const MASK_SIDE = 1536
 const STILL = 260
 interface Copy {
   texture: WebGLTexture
+  /** What surrounds each of its points, for the controls that look at it. */
+  around: Around
+  /** What it lacks, for correcting it with one touch. */
+  scan: number[]
   /** For the list of layers. */
   thumb: string
+  /** A small square of it, for trying filters on. */
+  square: HTMLCanvasElement
   w: number
   h: number
   /** Width of the original. */
@@ -50,9 +67,11 @@ export class Preview {
   private iStill = 0
   private iRound = 0
   private bGone = false
+  /** While the crop is being decided, what is shown is not the document but a rehearsal of it. */
+  rehearsing = false
 
-  constructor(private oCanvas: HTMLCanvasElement, private aStage: [number, number, number], private tell: { missing: (sWhy: string) => void; lost: () => void; ready: () => void }) {
-    this.oRenderer = new Renderer(oCanvas)
+  constructor(private oCanvas: HTMLCanvasElement, private aStage: [number, number, number], private tell: { missing: (sWhy: string) => void; lost: () => void; ready: () => void }, private bWide = false) {
+    this.oRenderer = new Renderer(oCanvas, bWide)
     oCanvas.addEventListener('webglcontextlost', (oEvent) => {
       oEvent.preventDefault()
       if (!this.bGone) tell.lost()
@@ -66,6 +85,7 @@ export class Preview {
     this.paint()
   }
   show(oDoc: Doc): void {
+    if (this.rehearsing) return
     this.doc = oDoc
     for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo' && !this.mCopies.has(oLayer.picture)) void this.load(oLayer.picture)
     this.paintSoon()
@@ -77,15 +97,14 @@ export class Preview {
   take(sPicture: string, oBitmap: ImageBitmap): void {
     const fScale = Math.min(1, COPY_SIDE / Math.max(oBitmap.width, oBitmap.height))
     const oSmall = new OffscreenCanvas(Math.max(1, Math.round(oBitmap.width * fScale)), Math.max(1, Math.round(oBitmap.height * fScale)))
-    const oPen = oSmall.getContext('2d')!
-    oPen.imageSmoothingQuality = 'high'
-    oPen.drawImage(oBitmap, 0, 0, oSmall.width, oSmall.height)
+    penOf(oSmall, this.bWide).drawImage(oBitmap, 0, 0, oSmall.width, oSmall.height)
     const oThumb = document.createElement('canvas')
     const fThumb = 108 / Math.min(oSmall.width, oSmall.height)
     oThumb.width = Math.round(oSmall.width * fThumb)
     oThumb.height = Math.round(oSmall.height * fThumb)
     oThumb.getContext('2d')!.drawImage(oSmall, 0, 0, oThumb.width, oThumb.height)
-    this.mCopies.set(sPicture, { texture: this.oRenderer.upload(oSmall), thumb: oThumb.toDataURL('image/webp', 0.8), w: oSmall.width, h: oSmall.height, full: oBitmap.width })
+    const aPixels = oThumb.getContext('2d')!.getImageData(0, 0, oThumb.width, oThumb.height).data
+    this.mCopies.set(sPicture, { texture: this.oRenderer.upload(oSmall), around: aroundOf(this.oRenderer, oSmall), scan: scanOf(aPixels), square: squareOf(oSmall, this.bWide), thumb: oThumb.toDataURL('image/webp', 0.8), w: oSmall.width, h: oSmall.height, full: oBitmap.width })
     oSmall.width = oSmall.height = 1
     oBitmap.close()
     this.paintSoon()
@@ -101,6 +120,17 @@ export class Preview {
       this.mLoading.set(sPicture, oLoading)
     }
     return oLoading
+  }
+  /** What a layer lacks. For one without a picture, what the picture under it all lacks. */
+  scanFor(oLayer: Layer): number[] | undefined {
+    const oPicture = oLayer.kind === 'photo' ? oLayer : this.doc.layers.find((oOne) => oOne.kind === 'photo')
+    return oPicture?.kind === 'photo' ? this.mCopies.get(oPicture.picture)?.scan : undefined
+  }
+  /** What a filter would be tried on: the photo of the layer or, if it has none, what is under it. */
+  squareFor(oLayer: Layer): HTMLCanvasElement | undefined {
+    if (oLayer.kind === 'photo') return this.mCopies.get(oLayer.picture)?.square
+    const aUnder = this.doc.layers.slice(0, this.doc.layers.indexOf(oLayer)).filter((oOne) => !oOne.hidden)
+    return this.loading ? undefined : squareOf(this.snap(SQUARE * 2, aUnder), this.bWide)
   }
   async thumbOf(sPicture: string): Promise<string | undefined> {
     if (!this.mCopies.has(sPicture)) await this.load(sPicture)
@@ -160,12 +190,13 @@ export class Preview {
     const oCopy = this.mCopies.get(oLayer.picture)
     if (!oCopy) return null
     const oDetail = bDetail ? this.mDetails.get(oLayer.id) : undefined
-    return oDetail?.key === this.keyOf(oLayer) ? { ...oShared, texture: oDetail.texture, part: oDetail.part } : { ...oShared, texture: oCopy.texture }
+    const oDrawn = { ...oShared, around: oCopy.around }
+    return oDetail?.key === this.keyOf(oLayer) ? { ...oDrawn, texture: oDetail.texture, part: oDetail.part } : { ...oDrawn, texture: oCopy.texture }
   }
   private pile(bDetail: boolean): Drawn[] {
     if (this.original) {
       const oFirst = this.doc.layers.find((oLayer) => oLayer.kind === 'photo')
-      const oDrawn = oFirst && this.drawn({ ...oFirst, recipe: PLAIN, mask: undefined, opacity: 100, blend: 'normal' }, bDetail)
+      const oDrawn = oFirst && this.drawn({ ...oFirst, recipe: PLAIN, filter: undefined, mask: undefined, opacity: 100, blend: 'normal' }, bDetail)
       return oDrawn ? [oDrawn] : []
     }
     return this.doc.layers.filter((oLayer) => !oLayer.hidden).flatMap((oLayer) => this.drawn(oLayer, bDetail) ?? [])
@@ -178,7 +209,7 @@ export class Preview {
     this.oRenderer.draw(this.pile(true), {
       view: viewOf(this.camera, this.doc, this.oStage),
       aspect: aspectOf(this.doc),
-      screen: { stage: this.aStage, square: 8 * this.fDots, veil: (oVeiled && this.drawn(oVeiled, false)) ?? undefined },
+      screen: { stage: this.aStage, square: this.rehearsing ? 0 : 8 * this.fDots, veil: (oVeiled && this.drawn(oVeiled, false)) ?? undefined },
     })
     clearTimeout(this.iStill)
     this.iStill = window.setTimeout(() => void this.sharpen(), STILL)
@@ -194,12 +225,18 @@ export class Preview {
     if (this.bGone) return oSmall
     const aDrawn = aLayers ? aLayers.flatMap((oLayer) => this.drawn(oLayer, false) ?? []) : this.pile(false)
     this.oRenderer.draw(aDrawn, { view: WHOLE, aspect: aspectOf(this.doc) })
-    const oPen = oSmall.getContext('2d')!
-    oPen.imageSmoothingQuality = 'high'
-    oPen.drawImage(this.oCanvas, 0, 0, oSmall.width, oSmall.height)
+    penOf(oSmall, this.bWide).drawImage(this.oCanvas, 0, 0, oSmall.width, oSmall.height)
     // The screen is not refreshed until this ends, so nobody sees the change
     this.paint()
     return oSmall
+  }
+
+  /** Shows a document that is not the one of the project, from where it is asked. */
+  rehearse(oDoc: Doc, oCamera: Camera): void {
+    this.rehearsing = true
+    this.doc = oDoc
+    this.camera = oCamera
+    this.paintSoon()
   }
 
   // ---- Detail ----------------------------------------------------------------------------------
@@ -209,6 +246,7 @@ export class Preview {
   }
   private async sharpen(): Promise<void> {
     const iRound = ++this.iRound
+    if (this.rehearsing) return
     const fAspect = aspectOf(this.doc)
     const oSight = overlap(viewOf(this.camera, this.doc, this.oStage), WHOLE)
     for (const [sLayer, oDetail] of this.mDetails) {
@@ -232,15 +270,15 @@ export class Preview {
         oBitmap.close()
         return
       }
-      const iLeft = Math.floor(oPart.x * oBitmap.width)
-      const iTop = Math.floor(oPart.y * oBitmap.height)
-      const iWide = Math.min(oBitmap.width - iLeft, Math.ceil(oPart.w * oBitmap.width) + 2)
-      const iHigh = Math.min(oBitmap.height - iTop, Math.ceil(oPart.h * oBitmap.height) + 2)
+      // And a little around it, for the controls that look at the neighbours
+      const iRim = Math.ceil(Math.max(oBitmap.width, oBitmap.height) * 0.01)
+      const iLeft = Math.max(0, Math.floor(oPart.x * oBitmap.width) - iRim)
+      const iTop = Math.max(0, Math.floor(oPart.y * oBitmap.height) - iRim)
+      const iWide = Math.min(oBitmap.width - iLeft, Math.ceil(oPart.w * oBitmap.width) + iRim * 2)
+      const iHigh = Math.min(oBitmap.height - iTop, Math.ceil(oPart.h * oBitmap.height) + iRim * 2)
       const fScale = Math.min(1, fNeeded / oBitmap.width, 4096 / Math.max(iWide, iHigh))
       const oPiece = new OffscreenCanvas(Math.max(1, Math.round(iWide * fScale)), Math.max(1, Math.round(iHigh * fScale)))
-      const oPen = oPiece.getContext('2d')!
-      oPen.imageSmoothingQuality = 'high'
-      oPen.drawImage(oBitmap, iLeft, iTop, iWide, iHigh, 0, 0, oPiece.width, oPiece.height)
+      penOf(oPiece, this.bWide).drawImage(oBitmap, iLeft, iTop, iWide, iHigh, 0, 0, oPiece.width, oPiece.height)
       const oReal = { x: iLeft / oBitmap.width, y: iTop / oBitmap.height, w: iWide / oBitmap.width, h: iHigh / oBitmap.height }
       oBitmap.close()
       this.mDetails.set(oLayer.id, { texture: this.oRenderer.upload(oPiece), part: oReal, key: sKey })
