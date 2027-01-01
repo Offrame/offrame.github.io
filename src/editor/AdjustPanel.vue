@@ -3,9 +3,11 @@
    ruler for the one in hand; on a wide screen, all of the group at once. */
 import { computed, ref, watch } from 'vue'
 import { PLAIN, type Recipe } from '../engine/recipe'
+import { copied, copyLight, hasLight, isSameLight, lightFor, loadCopied } from '../project/copied'
 import { changeLayer } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import Ruler from '../ui/Ruler.vue'
+import { say, sayError } from '../ui/notice'
 import { useTwice } from '../ui/twice'
 import ToAll from './ToAll.vue'
 import { CONTROLS, FAMILIES, isTouched, LINES, useDesk, usePreview, useSession, type Control } from './desk'
@@ -42,6 +44,19 @@ function resetGroup(): void {
   const oBack: Partial<Recipe> = Object.fromEntries(oGroup.value.controls.map(({ id: sId }) => [sId, 0]))
   if (oGroup.value.views) Object.assign(oBack, { bands: undefined, curve: undefined })
   change(oBack, `Restablecer ${oGroup.value.name.toLowerCase()}`)
+}
+// ---- From one photo to another ------------------------------------------------------------------
+
+void loadCopied().catch(() => {})
+const bCopies = computed(() => !!oLayer.value && hasLight(oLayer.value))
+const bPastes = computed(() => !!oLayer.value && !!copied.value && !isSameLight(oLayer.value, copied.value))
+function copy(): void {
+  void copyLight(oLayer.value!).catch(sayError)
+  say('Ajustes y filtro copiados. Pégalos en otra foto o en otro proyecto')
+}
+function paste(): void {
+  const oOne = oLayer.value!
+  oSession.edit(changeLayer(oSession.doc.value, oOne.id, lightFor(copied.value!, () => oPreview.value?.scanFor(oOne))), 'Pegar los ajustes')
 }
 const isOn = (sView: 'bands' | 'curve'): boolean => isTouched(oRecipe.value, { name: '', controls: [], views: [{ id: sView, name: '' }] })
 
@@ -89,11 +104,14 @@ watch(oLayer, (oNow, oWas) => {
         <div class="plain">
           <button v-for="oOne in oGroup.views" :key="oOne.id" type="button" @click="oDesk.adjustView = oOne.id">{{ oOne.name }}<span v-if="isOn(oOne.id)" class="dot" role="img" aria-label="con cambios" /></button>
           <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup">Restablecer</button>
+          <button v-if="bCopies" type="button" @click="copy">Copiar</button>
+          <button v-if="bPastes" type="button" @click="paste">Pegar</button>
         </div>
       </template>
 
       <template v-else>
         <div :key="oGroup.name" class="strip dials">
+          <button v-if="bPastes && !bCopies" type="button" class="back" @click="paste"><b><Icon name="paste" :size="21" /></b><span>Pegar</span></button>
           <button v-for="oOne in oGroup.controls" :key="oOne.id" type="button" :aria-pressed="oOne.id === oControl.id" :class="{ set: oRecipe[oOne.id] }" @click="touch(oOne, $event)">
             <b>{{ signed(oRecipe[oOne.id]) }}</b><span>{{ oOne.name }}</span>
           </button>
@@ -101,6 +119,8 @@ watch(oLayer, (oNow, oWas) => {
             <b><span v-if="oOne.id === 'bands'" class="wheel" /><Icon v-else name="curve" :size="22" /></b><span>{{ oOne.name }}</span>
           </button>
           <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup"><b><Icon name="undo" :size="20" /></b><span>Restablecer</span></button>
+          <button v-if="bCopies" type="button" @click="copy"><b><Icon name="copy" :size="20" /></b><span>Copiar</span></button>
+          <button v-if="bCopies && bPastes" type="button" @click="paste"><b><Icon name="paste" :size="21" /></b><span>Pegar</span></button>
         </div>
         <div class="long">
           <span v-if="sWhom" class="whom">{{ sWhom }}</span>

@@ -18,6 +18,7 @@ import { useDesk, useSession, type ToolId } from './desk'
 import LayerList from './LayerList.vue'
 import LayerStrip from './LayerStrip.vue'
 import { snapTurn } from './view'
+import { PHOTO_TYPES } from '../ui/picking'
 
 const emit = defineEmits<{ photos: [File[]]; tool: [ToolId] }>()
 const oSession = useSession()
@@ -212,7 +213,7 @@ const aActs = computed((): Act[] => {
     <template v-if="oDesk.layerView === 'list' || !oLayer">
       <header v-if="oDesk.wide">
         <h2>Capas</h2>
-        <label class="add"><input class="only-read" type="file" accept="image/*" multiple @change="pickPhotos" /><Icon name="plus" :size="17" />Foto</label>
+        <label class="add"><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple @change="pickPhotos" /><Icon name="plus" :size="17" />Foto</label>
         <button type="button" class="add" @click="addAdjust"><Icon name="plus" :size="17" />Ajuste</button>
         <button type="button" class="apart" :aria-pressed="oDesk.apart" @click="oDesk.apart = !oDesk.apart">Despiece</button>
       </header>
@@ -228,7 +229,7 @@ const aActs = computed((): Act[] => {
         </div>
       </div>
       <div v-else-if="bAdding" class="acts tall" role="group" aria-label="Añadir una capa">
-        <label><input class="only-read" type="file" accept="image/*" multiple @change="pickPhotos" /><Icon name="photo" :size="23" /><span>Foto</span></label>
+        <label><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple @change="pickPhotos" /><Icon name="photo" :size="23" /><span>Foto</span></label>
         <button type="button" @click="addAdjust"><Icon name="adjust" :size="23" /><span>Ajuste</span></button>
         <button type="button" @click="emit('tool', 'text')"><Icon name="text" :size="23" /><span>Texto</span></button>
         <button type="button" @click="emit('tool', 'draw')"><Icon name="draw" :size="23" /><span>Dibujo</span></button>

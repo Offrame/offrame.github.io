@@ -13,6 +13,7 @@ import { acceptVersion, version } from '../lib/version'
 import { listProjects, type Card } from '../project/session'
 import { listTemplates } from '../project/templates'
 import Icon from '../ui/Icon.vue'
+import { PHOTO_TYPES, isPhotoFile } from '../ui/picking'
 
 const { opening } = defineProps<{ opening: boolean }>()
 const emit = defineEmits<{ photo: [File]; collage: [File[]]; open: [string]; go: ['projects' | 'templates' | 'privacy'] }>()
@@ -49,7 +50,7 @@ function chooseMany(oEvent: Event): void {
   oInput.value = ''
 }
 function drop(oEvent: DragEvent): void {
-  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter((oOne) => oOne.type.startsWith('image/'))
+  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter(isPhotoFile)
   if (aFiles.length > 1) collect(aFiles)
   else if (aFiles.length) emit('photo', aFiles[0])
 }
@@ -72,7 +73,7 @@ function drop(oEvent: DragEvent): void {
 
     <div class="wide">
       <label class="photo" :class="{ busy: opening && !bCollage }">
-        <input class="only-read" type="file" accept="image/*" aria-label="Foto: abrir una foto" :disabled="opening" @click="bCollage = false" @change="choose" />
+        <input class="only-read" type="file" :accept="PHOTO_TYPES" aria-label="Foto: abrir una foto" :disabled="opening" @click="bCollage = false" @change="choose" />
         <span class="pile" aria-hidden="true">
           <img :src="peak" alt="" /><img :src="front" alt="" /><span><img :src="moon" alt="" /></span><span class="word">Cumbre</span>
         </span>
@@ -80,7 +81,7 @@ function drop(oEvent: DragEvent): void {
       </label>
 
       <label class="collage">
-        <input class="only-read" type="file" accept="image/*" multiple aria-label="Collage: elegir las fotos" :disabled="opening" @change="chooseMany" />
+        <input class="only-read" type="file" :accept="PHOTO_TYPES" multiple aria-label="Collage: elegir las fotos" :disabled="opening" @change="chooseMany" />
         <span class="say"><b>Collage</b><span>{{ opening && bCollage ? 'Abriendo las fotos…' : 'De 1 a 12 fotos. Elígelas todas a la vez' }}</span></span>
         <span class="frames" aria-hidden="true">
           <img :src="mist" alt="" /><img :src="alba" alt="" /><img :src="night" alt="" /><img :src="snow" alt="" />

@@ -18,6 +18,7 @@ import { fillCell, filesOf } from './sharing'
 import { Preview } from './preview'
 import type { Grid } from './live'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
+import { PHOTO_TYPES } from '../ui/picking'
 
 const { original = false } = defineProps<{ original?: boolean }>()
 const emit = defineEmits<{ lost: [] }>()
@@ -736,11 +737,11 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
       </svg>
       <span v-for="(oHandle, i) in oCells.handles.value" :key="i" class="side" aria-hidden="true" :style="{ transform: `translate(${oHandle.x}px, ${oHandle.y}px) rotate(${oHandle.turn}rad)` }" />
       <label v-for="oCell in oCells.empty.value" :key="oCell.id" class="empty" :style="{ transform: `translate(${oCell.x}px, ${oCell.y}px) translate(-50%, -50%)` }" @pointerdown.stop>
-        <input class="only-read" type="file" accept="image/*" multiple aria-label="Poner una foto en este hueco" @change="fillCell(oSession, oCell.id, filesOf($event))" /><Icon name="plus" :size="26" />
+        <input class="only-read" type="file" :accept="PHOTO_TYPES" multiple aria-label="Poner una foto en este hueco" @change="fillCell(oSession, oCell.id, filesOf($event))" /><Icon name="plus" :size="26" />
       </label>
       <div v-if="oCellSpot" class="acts" :style="oCellSpot" @pointerdown.stop>
         <template v-if="oCellPhoto">
-          <label><input class="only-read" type="file" accept="image/*" aria-label="Cambiar la foto por otra" @change="fillCell(oSession, oDesk.cell, filesOf($event).slice(0, 1))" /><Icon name="photo" :size="19" /></label>
+          <label><input class="only-read" type="file" :accept="PHOTO_TYPES" aria-label="Cambiar la foto por otra" @change="fillCell(oSession, oDesk.cell, filesOf($event).slice(0, 1))" /><Icon name="photo" :size="19" /></label>
           <button type="button" aria-label="Girar la foto" @click.stop="changeCell('turn')"><Icon name="turn" :size="19" /></button>
           <button type="button" aria-label="Voltear la foto" @click.stop="changeCell('mirror')"><Icon name="mirror" :size="19" /></button>
           <button type="button" :aria-label="isCovering(oSession.doc.value, oCellPhoto) ? 'Ver la foto entera' : 'Llenar el hueco'" @click.stop="changeCell('size')"><Icon :name="isCovering(oSession.doc.value, oCellPhoto) ? 'shrink' : 'grow'" :size="19" /></button>

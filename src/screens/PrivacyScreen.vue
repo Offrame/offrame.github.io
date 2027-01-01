@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { CHANGES } from '../changes'
 import { network } from '../lib/network'
 import { acceptVersion, lookForVersion, version } from '../lib/version'
+import { copied } from '../project/copied'
 import { listProjects } from '../project/session'
 import { dropFonts } from '../project/own-fonts'
 import { dropEverything, spaceUsed } from '../project/vault'
@@ -27,6 +28,7 @@ async function wipe(): Promise<void> {
   try {
     await dropEverything()
     dropFonts()
+    copied.value = null
     localStorage.clear()
     await count()
     say('Todo borrado')
@@ -106,7 +108,7 @@ const GESTURES = [
 
     <section>
       <h2>Fuentes</h2>
-      <p>Las que lleva la app son libres: puedes usarlas en lo que quieras. De las que añadas tú, mira su licencia.</p>
+      <p>Las que lleva la app son libres: puedes usarlas en lo que quieras. De las que añadas tú, mira su licencia. Aquí está también la del lector de fotos HEIC.</p>
       <button type="button" class="act" @click="showLicences">Ver las licencias</button>
     </section>
 
@@ -116,7 +118,7 @@ const GESTURES = [
       <button type="button" class="act" @click="emit('lab')">Abrir la prueba</button>
     </section>
 
-    <Dialog v-if="sLicences" title="Licencias de las fuentes" @close="sLicences = ''"><pre>{{ sLicences }}</pre></Dialog>
+    <Dialog v-if="sLicences" title="Licencias" @close="sLicences = ''"><pre>{{ sLicences }}</pre></Dialog>
     <Dialog v-if="bSure" title="Borrar todo" @close="bSure = false">
       <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, tus plantillas, filtros, estilos y fuentes, la clave que lo cifra todo y los resultados de la prueba. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
       <button type="button" class="act bad" @click="wipe">Borrar todo para siempre</button>

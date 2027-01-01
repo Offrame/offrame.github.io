@@ -22,6 +22,7 @@ import { FADES } from './fades'
 import FontGrid from './FontGrid.vue'
 import StyleStrip from './StyleStrip.vue'
 import { snapTurn } from './view'
+import { PHOTO_TYPES } from '../ui/picking'
 
 const oSession = useSession()
 const oDesk = useDesk()
@@ -291,7 +292,7 @@ function setGap(sId: string, fValue: number): void {
       <template v-else-if="oDesk.textView === 'colour'">
         <div class="strip chips" role="radiogroup" aria-label="Relleno">
           <template v-for="oOne in KINDS" :key="oOne.id">
-            <label v-if="oOne.id === 'picture'" class="chip" :class="{ on: oFill.kind === 'picture' }"><input class="only-read" type="file" accept="image/*" aria-label="Rellenar con una foto" @change="fillWith" />{{ oOne.name }}</label>
+            <label v-if="oOne.id === 'picture'" class="chip" :class="{ on: oFill.kind === 'picture' }"><input class="only-read" type="file" :accept="PHOTO_TYPES" aria-label="Rellenar con una foto" @change="fillWith" />{{ oOne.name }}</label>
             <button v-else type="button" role="radio" class="chip" :aria-checked="oFill.kind === oOne.id" @click="setKind(oOne.id)">{{ oOne.name }}</button>
           </template>
         </div>

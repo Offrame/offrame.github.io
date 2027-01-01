@@ -402,9 +402,12 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Capas').click()
     # The group was made three steps ago
     expect(oTiles).to_have_count(9)
+    oTiles.last.click()
     oPage.get_by_role('button', name='Filtros').click()
     oPage.get_by_role('tab', name='Míos').click()
     expect(oPage.get_by_role('button', name='Prueba')).to_be_visible()
+    oPage.get_by_role('button', name='Ajustar').click()
+    oPage.get_by_role('button', name='Copiar', exact=True).click()
     oPage.get_by_role('button', name='Guardar y volver al menú').click()
 
     # What is kept says nothing to whoever looks at it from outside
@@ -426,6 +429,14 @@ with sync_playwright() as p:
     expect(oPage.locator('.open')).to_have_count(1)
     oPage.locator('.open').click()
     expect(oPage.get_by_text('Abriendo la foto')).to_have_count(0, timeout=60_000)
+    oPage.get_by_role('button', name='Guardar y volver al menú').click()
+    # What was done to the light of one photo is put on another one, even after closing the app
+    oPage.reload()
+    oPage.get_by_label('Foto: abrir una foto').set_input_files(ART / 'nieve.webp')
+    oPage.get_by_role('button', name='Pegar').click()
+    expect(oPage.get_by_role('button', name='Pegar')).to_have_count(0)
+    oPage.get_by_role('button', name='Filtros').click()
+    expect(oPage.get_by_role('slider', name='Intensidad del filtro')).to_be_visible()
     oPage.get_by_role('button', name='Guardar y volver al menú').click()
     oPage.get_by_role('button', name='Privacidad y ajustes').click()
     shot('7-privacidad')

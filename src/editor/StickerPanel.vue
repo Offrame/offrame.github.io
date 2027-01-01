@@ -7,6 +7,7 @@ import { CUT_SHADOW, DRESSES, marginFor, newSticker, type Dress } from '../stick
 import Icon from '../ui/Icon.vue'
 import { useDesk, useSession, type Trimmed } from './desk'
 import Dials, { type RoundDial } from './Dials.vue'
+import { PHOTO_TYPES } from '../ui/picking'
 
 const emit = defineEmits<{ cut: [File | null]; photos: [File[]] }>()
 const oSession = useSession()
@@ -65,8 +66,8 @@ function act(sId: string): void {
   <section class="stickers" aria-label="Stickers">
     <div class="strip from">
       <button type="button" class="cut" @click="emit('cut', null)"><Icon name="sticker" :size="19" />Recortar esta foto</button>
-      <label class="cut"><input class="only-read" type="file" accept="image/*" @change="pick($event, (aFiles) => emit('cut', aFiles[0]))" />Otra foto</label>
-      <label class="cut"><input class="only-read" type="file" accept="image/*" multiple @change="pick($event, (aFiles) => emit('photos', aFiles))" />Sin recortar</label>
+      <label class="cut"><input class="only-read" type="file" :accept="PHOTO_TYPES" @change="pick($event, (aFiles) => emit('cut', aFiles[0]))" />Otra foto</label>
+      <label class="cut"><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple @change="pick($event, (aFiles) => emit('photos', aFiles))" />Sin recortar</label>
     </div>
     <template v-if="oSticker">
       <div class="strip chips" role="radiogroup" aria-label="Alrededor">

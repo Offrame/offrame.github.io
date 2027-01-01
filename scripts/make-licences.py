@@ -23,5 +23,6 @@ for sName in sorted(json.loads((ROOT / 'package.json').read_text())['dependencie
 aLines = ['FUENTES DE OFFRAME', '', 'Con la licencia SIL Open Font License 1.1, que está debajo:', '']
 aLines += [f'{sTitle}. {sWho}' for sTitle, sWho in mOfl.items()]
 aLines += ['', f'Con la licencia Apache 2.0, que está al final: {", ".join(mApache)}.', '', '-' * 40, '', sOfl, '', '-' * 40, '', sApache, '']
+aLines += ['-' * 40, '', 'LECTOR DE FOTOS HEIC', '', 'En los navegadores que no abren las fotos HEIC lo hace libheif, con libde265, de Dirk Farin y struktur AG, en la versión de libheif-js sin cambios.', 'Su código está en https://github.com/strukturag/libheif y en https://github.com/catdad-experiments/libheif-js', 'Licencia GNU LGPL 3.0:', '', (ROOT / 'node_modules/libheif-js/LICENSE').read_text().strip(), '']
 (ROOT / 'public/fuentes.txt').write_text('\n'.join(aLines))
 print(len(mOfl) + len(mApache), 'fonts')

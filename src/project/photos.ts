@@ -3,6 +3,7 @@
 import type { PhotoOutput } from '../engine/export-photo'
 import { isLively, penOf } from '../engine/colour'
 import type { OpenFix } from '../fill/patch'
+import { fromHeic, isHeic } from '../heic/heic'
 import { readFacts, type Facts } from './facts'
 import type { Fix } from './model'
 import { getPicture, putPicture } from './vault'
@@ -31,12 +32,20 @@ const mOpen = new Map<string, ImageBitmap>()
 
 /** `bOpen` keeps it open for whoever is going to use it at once. With several, that would be too much for a phone. */
 export async function takePhoto(oFile: File, sId: string, sOwner: string, bOpen = true): Promise<FreshPicture> {
-  const oBitmap = await createImageBitmap(oFile).catch(() => {
-    throw new Error(/\.hei[cf]$/i.test(oFile.name) ? 'Este navegador no sabe abrir fotos HEIC. Pásala a JPG o ábrela en el iPhone.' : 'Este archivo no se puede abrir como foto.')
+  let oBytes = await oFile.arrayBuffer()
+  const aBytes = new Uint8Array(oBytes)
+  // What the photo says of itself is read from it as it came
+  const oFacts = readFacts(aBytes)
+  const bLively = isLively(aBytes)
+  let oOpened = oFile
+  const oBitmap = await createImageBitmap(oFile).catch(async () => {
+    if (!isHeic(aBytes)) throw new Error('Este archivo no se puede abrir como foto.')
+    oOpened = await fromHeic(oBytes, oFile.name, bLively)
+    oBytes = await oOpened.arrayBuffer()
+    return createImageBitmap(oOpened)
   })
-  const oBytes = await oFile.arrayBuffer()
-  const oNote: PictureNote = { type: oFile.type || 'image/jpeg', w: oBitmap.width, h: oBitmap.height, facts: readFacts(new Uint8Array(oBytes)), lively: isLively(new Uint8Array(oBytes)) }
-  mOnTheWay.set(sId, oFile)
+  const oNote: PictureNote = { type: oOpened.type || 'image/jpeg', w: oBitmap.width, h: oBitmap.height, facts: oFacts, lively: bLively }
+  mOnTheWay.set(sId, oOpened)
   if (bOpen) mOpen.set(sId, oBitmap)
   else oBitmap.close()
   const oKept = putPicture(sId, sOwner, oNote, oBytes).finally(() => {

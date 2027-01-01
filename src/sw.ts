@@ -56,7 +56,11 @@ self.addEventListener('fetch', (oEvent) => {
   const answer = async (): Promise<Response> => {
     const oShelf = await caches.open(SHELF)
     const oKept = await oShelf.match(oRequest.mode === 'navigate' ? 'index.html' : oRequest, { ignoreSearch: true, ignoreVary: true })
-    return oKept ?? fetch(oRequest)
+    if (oKept) return oKept
+    const oAnswer = await fetch(oRequest)
+    // What only some devices need is not fetched with the rest: it is kept when it is asked for
+    if (oAnswer.ok && oRequest.url.endsWith('.wasm')) await oShelf.put(oRequest, oAnswer.clone())
+    return oAnswer
   }
   oEvent.respondWith(answer())
 })

@@ -6,6 +6,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.13', title: 'Copiar la edición y fotos HEIC en el PC', what: ['Copia los ajustes y el filtro de una foto y pégalos en otra, también de otro proyecto', 'En el PC se abren las fotos HEIC del iPhone, con sus colores'] },
   { name: '0.12', title: 'Capas más cómodas, grupos y fusionar', what: ['Las capas van en fila, con su imagen: mantén pulsada una para cambiarla de sitio', 'Agrupar: varias capas se mueven, se ocultan y se atenúan a la vez', 'Fusionar varias capas en una sola imagen', 'El PSD conserva los grupos', 'Despiece está ahora sobre la foto'] },
   { name: '0.11', title: 'Dibujar con más fluidez', what: ['Dibujar, borrar con la goma, censurar y clonar van mucho más fluidos', 'Dos toques en un círculo de Ajustar lo devuelven a cero', 'Ajustar, Filtros y Texto ocupan menos, y la foto se ve más grande', 'Se avisa mientras se abre una foto, y de que las de iCloud tardan más'] },
   { name: '0.10', title: 'Llevar un proyecto a otro dispositivo', what: ['Llevar un proyecto a otro dispositivo en un archivo cifrado con tu contraseña', 'Traer esos archivos desde Proyectos', 'Arreglado: salir mientras se rellena ya no puede dejar un proyecto sin su foto', 'Arreglado: deshacer un texto lo quita entero, no letra a letra'] },

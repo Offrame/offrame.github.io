@@ -7,6 +7,7 @@ import { dropProject } from '../project/vault'
 import Dialog from '../ui/Dialog.vue'
 import IconButton from '../ui/IconButton.vue'
 import { say, sayError } from '../ui/notice'
+import { PHOTO_TYPES } from '../ui/picking'
 
 const { opening } = defineProps<{ opening: boolean }>()
 const emit = defineEmits<{ use: [Card, File[]]; leave: [] }>()
@@ -51,7 +52,7 @@ function choose(oCard: Card, oEvent: Event): void {
     <ul v-else-if="aCards">
       <li v-for="oCard in aCards" :key="oCard.id">
         <label class="open" :class="{ busy: opening }">
-          <input class="only-read" type="file" accept="image/*" :multiple="(oCard.slots ?? 1) > 1" :aria-label="`Usar la plantilla ${oCard.name}: elegir ${photosOf(oCard)}`" :disabled="opening" @change="choose(oCard, $event)" />
+          <input class="only-read" type="file" :accept="PHOTO_TYPES" :multiple="(oCard.slots ?? 1) > 1" :aria-label="`Usar la plantilla ${oCard.name}: elegir ${photosOf(oCard)}`" :disabled="opening" @change="choose(oCard, $event)" />
           <span class="frame"><img v-if="oCard.thumb" :src="oCard.thumb" alt="" /></span>
           <b>{{ oCard.name }}</b>
           <span>{{ opening ? 'Abriendo…' : `Elegir ${photosOf(oCard)}` }}</span>

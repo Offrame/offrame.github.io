@@ -15,6 +15,7 @@ import Dials from './Dials.vue'
 import FadePicker from './FadePicker.vue'
 import { FADES } from './fades'
 import { addToPage, filesOf } from './sharing'
+import { PHOTO_TYPES } from '../ui/picking'
 
 const oSession = useSession()
 const oDesk = useDesk()
@@ -120,7 +121,7 @@ onBeforeUnmount(() => (oDesk.joining = false))
         </button>
       </div>
       <div class="strip chips">
-        <label class="chip"><input class="only-read" type="file" accept="image/*" multiple aria-label="Añadir fotos al collage" @change="addToPage(oSession, filesOf($event))" /><Icon name="plus" :size="17" />Fotos</label>
+        <label class="chip"><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple aria-label="Añadir fotos al collage" @change="addToPage(oSession, filesOf($event))" /><Icon name="plus" :size="17" />Fotos</label>
         <button type="button" class="chip" :disabled="oGrid.cells.length < 2" @click="edit(shuffle(doc), 'Mezclar las fotos')">Mezclar</button>
         <button v-if="oOwnWorn" type="button" class="chip quiet" @click="forget">Borrar esta plantilla</button>
       </div>

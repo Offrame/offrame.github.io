@@ -5,6 +5,10 @@
 import { meanwhile } from './notice'
 
 const isPhone = (): boolean => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1)
+/** What can be chosen as a photo. On a computer, the ones of an iPhone have to be named one by one; on the phone, naming them
+    would make it change them. */
+export const PHOTO_TYPES = isPhone() ? 'image/*' : 'image/*,.heic,.heif'
+export const isPhotoFile = ({ type: sType, name: sName }: File): boolean => sType.startsWith('image/') || /\.hei[cf]$/i.test(sName)
 const isPhotos = (oTarget: EventTarget | null): boolean => oTarget instanceof HTMLInputElement && oTarget.type === 'file' && !oTarget.disabled && oTarget.accept.startsWith('image/')
 
 export function watchPicking(): void {
