@@ -517,9 +517,10 @@ Library.
 
 INTELIGENCIA ARTIFICIAL
 
-Whisper, de OpenAI, en los archivos ONNX que publican onnx-community y Xenova en https://huggingface.co. Con la licencia Apache 2.0.
+Whisper, de OpenAI, en los archivos ONNX que publican onnx-community y Xenova en https://huggingface.co. Se les ha quitado lo que no se usa y se les ha añadido la salida de la atención, con scripts/trim.ts. Con la licencia Apache 2.0.
 EdgeTAM, de Meta (https://github.com/facebookresearch/EdgeTAM), pasado a ONNX con scripts/edgetam.py. Con la licencia Apache 2.0.
-Real-ESRGAN general-x4v3, de Xintao Wang (https://github.com/xinntao/Real-ESRGAN), en el archivo ONNX de https://github.com/flreey/webgpu-video-upscaler. Con la licencia BSD de tres cláusulas.
+WebSR y su red gan-s, de Sam Bhattacharyya (https://github.com/sb2702/websr), sin cambios. Con la licencia MIT. La red aprendió de Real-ESRGAN, de Xintao Wang (https://github.com/xinntao/Real-ESRGAN), con la licencia BSD de tres cláusulas.
+WeSpeaker ResNet34-LM, del proyecto WeSpeaker (https://github.com/wenet-e2e/wespeaker), en el archivo ONNX del paquete voxworks-embedding (https://www.npmjs.com/package/voxworks-embedding), sin cambios. Con la licencia Creative Commons Atribución 4.0 (https://creativecommons.org/licenses/by/4.0/).
 ONNX Runtime, de Microsoft (https://github.com/microsoft/onnxruntime), sin cambios. Con la licencia MIT.
 
 BSD 3-Clause License
@@ -555,6 +556,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 MIT License
 
 Copyright (c) Microsoft Corporation
+Copyright (c) 2023 Sam Bhattacharyya
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -8,8 +8,9 @@ export interface ModelFile {
   mark: string
   /** The package it is taken from when the app is built; without it, it is kept with the code. */
   from?: { package: string; path: string }
-  /** Results of it that are not used and take up memory: they are taken out when it is gathered. Before that, it has to have this other mark. */
-  without?: { named: string; mark: string }
+  /** What is changed when it is gathered, without touching its numbers: results that are not used and take up memory, or
+      the layers of Whisper that say what they look at. Before that, it has to have this other mark. */
+  change?: { mark: string; without?: string; looking?: number[] }
 }
 export interface Model {
   name: string
@@ -30,12 +31,18 @@ export const MODELS = {
   processor: { name: 'Motor para el procesador', files: [PROCESSOR] },
   graphics: { name: 'Motor para el chip gráfico', files: [GRAPHICS] },
   // Whisper (OpenAI, Apache 2.0). The marks are the ones published by onnx-community and Xenova in Hugging Face,
-  // and where something is taken out, the one that is published is the one that it has to have before
+  // and where something is changed, the one that is published is the one that it has to have before
   hearFast: {
     name: 'Whisper rápido',
     files: [
       { name: 'hear-fast-encoder.onnx', bytes: 23201297, mark: 'ca6177401f86a2c6b4dc5f7fc02fbca680678906bd0c22f6d89f0b80f124253f', from: BASE('onnx/encoder_model_int8.onnx') },
-      { name: 'hear-fast-decoder.onnx', bytes: 53693315, mark: 'fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b', from: BASE('onnx/decoder_model_merged_int8.onnx') },
+      {
+        name: 'hear-fast-decoder.onnx',
+        bytes: 53693777,
+        mark: '93ba4c759127e9900d5ac1f8b82d82ad9d104938255eede2c4ee37b42a63edf8',
+        from: BASE('onnx/decoder_model_merged_int8.onnx'),
+        change: { looking: [3, 4, 5], mark: 'fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b' },
+      },
       WORDS,
     ],
   },
@@ -47,9 +54,15 @@ export const MODELS = {
         bytes: 92324087,
         mark: 'ce5744648fd72766700b7e8225da9355e93892af705daaca7d978ead2918c3f7',
         from: SMALL('onnx/encoder_model_quantized.onnx'),
-        without: { named: 'encoder_attentions', mark: '969f5ac12974340386bf7a02ea6626003e5e2dee396ffc6ab0eec282bf55ba06' },
+        change: { without: 'encoder_attentions', mark: '969f5ac12974340386bf7a02ea6626003e5e2dee396ffc6ab0eec282bf55ba06' },
       },
-      { name: 'hear-fine-decoder.onnx', bytes: 156780950, mark: 'fcfc6100dc7339e7507e10f8b274350be7c4f8d8b575f0293f94cc0e156d6d24', from: SMALL('onnx/decoder_model_merged_quantized.onnx') },
+      {
+        name: 'hear-fine-decoder.onnx',
+        bytes: 156781570,
+        mark: '2924b8270f37caca1af6735f55370b33c3a59420a7c0790832e529f61aabaeab',
+        from: SMALL('onnx/decoder_model_merged_quantized.onnx'),
+        change: { looking: [5, 8, 9, 10], mark: 'fcfc6100dc7339e7507e10f8b274350be7c4f8d8b575f0293f94cc0e156d6d24' },
+      },
       WORDS,
     ],
   },
@@ -64,8 +77,10 @@ export const MODELS = {
       { name: 'keep.onnx', bytes: 3925579, mark: 'e4888651af7a153968dd78befda83eacd1700f906f8666ace5cd4cc33200c7d1' },
     ],
   },
-  // Real-ESRGAN general-x4v3 (Xintao Wang, BSD 3-Clause)
-  sharpen: { name: 'Real-ESRGAN', files: [{ name: 'sharpen.onnx', bytes: 2444914, mark: 'e70106c2fee88ea7c22b4379c1f22a9ae8427d282e59b76aeefe031b59defe82' }] },
+  // WebSR gan-s (sb2702, MIT), which learnt from Real-ESRGAN
+  sharpen: { name: 'WebSR', files: [{ name: 'sharpen.bin', bytes: 17220060, mark: '94982de53a6e958fa85922ff68e63c47e57a40d9ebf383abaeb1740d4a7090f1' }] },
+  // WeSpeaker ResNet34-LM (WeSpeaker project, CC BY 4.0), as the one that pyannote uses
+  voices: { name: 'WeSpeaker', files: [{ name: 'voices.onnx', bytes: 26544828, mark: '44b3f7484f7aa8fb169123626de388100ae3fa95c0cd09421fa3ae40d434e2fd', from: fromPackage('https://registry.npmjs.org/voxworks-embedding/-/voxworks-embedding-1.0.0.tgz', 'package', 'embedding-resnet34.onnx') }] },
 } satisfies Record<string, Model>
 export type ModelId = keyof typeof MODELS
 

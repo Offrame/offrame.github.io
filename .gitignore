@@ -12,3 +12,4 @@ __pycache__/
 public/ai/*.wasm
 public/ai/words.json
 public/ai/hear-*
+public/ai/voices.onnx

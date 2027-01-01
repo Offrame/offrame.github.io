@@ -30,6 +30,10 @@ export class Words {
     const { model: oModel } = JSON.parse(new TextDecoder().decode(oFile)) as { model: { vocab: Record<string, number> } }
     for (const [sWord, iSaid] of Object.entries(oModel.vocab)) this.aWords[iSaid] = sWord
   }
+  /** Whether it is the first part of a word. */
+  begins = (iSaid: number): boolean => this.aWords[iSaid]?.startsWith('Ġ') ?? false
+  /** Whether it is only a sign, such as a comma. */
+  isMute = (iSaid: number): boolean => /^[^\p{L}\p{N}]+$/u.test(this.write([iSaid]))
   write(aSaid: number[]): string {
     const aBytes = aSaid.filter(isWord).flatMap((iSaid) => [...(this.aWords[iSaid] ?? '')].map((sLetter) => this.mBytes.get(sLetter) ?? 32))
     return new TextDecoder().decode(Uint8Array.from(aBytes))
@@ -79,14 +83,31 @@ export function choose(aOdds: Float32Array, aSaid: number[], fFreedom = 0): numb
   return iBest
 }
 
-/** Whether the end of what has been said is the same thing over and over. */
-export function isStuck(aSaid: number[]): boolean {
-  const aWords = aSaid.filter(isWord)
-  for (let iLong = 1; iLong <= 12; iLong++) {
-    const iTimes = iLong < 3 ? 8 : 5
-    if (aWords.length < iLong * iTimes) continue
-    const aEnd = aWords.slice(-iLong * iTimes)
-    if (aEnd.every((iSaid, i) => iSaid === aEnd[i % iLong])) return true
+/** Where it begins to say again what it has just said, if it says almost nothing else. People repeat themselves, but not so much. */
+export function repeatsFrom(aSaid: number[]): number | null {
+  const aTold = new Map<string, number>()
+  let iAgain = 0
+  let iFirst: number | null = null
+  let iAll = 0
+  const aWhere = aSaid.flatMap((iSaid, i) => (isWord(iSaid) ? [i] : []))
+  for (let i = 2; i < aWhere.length; i++) {
+    const sThree = [i - 2, i - 1, i].map((j) => aSaid[aWhere[j]]).join()
+    const iTimes = (aTold.get(sThree) ?? 0) + 1
+    aTold.set(sThree, iTimes)
+    iAll++
+    if (iTimes < 3) continue
+    iAgain++
+    iFirst ??= aWhere[i - 2]
   }
-  return false
+  return iAll > 20 && iAgain / iAll > 0.25 ? iFirst : null
+}
+/** Whether the end of what has been said is the same thing over and over, and if so where it begins to be too much: the first time stays. */
+export function stuckFrom(aSaid: number[]): number | null {
+  const aWhere = aSaid.flatMap((iSaid, i) => (isWord(iSaid) ? [i] : []))
+  for (let iLong = 1; iLong <= 12; iLong++) {
+    let iFirst = aWhere.length - 1
+    while (iFirst >= iLong && aSaid[aWhere[iFirst]] === aSaid[aWhere[iFirst - iLong]]) iFirst--
+    if (aWhere.length - 1 - iFirst >= iLong * (iLong < 3 ? 7 : 4)) return aWhere[iFirst + 1]
+  }
+  return null
 }

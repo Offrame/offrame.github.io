@@ -1,6 +1,6 @@
 /* From a video to what Whisper wants to hear, and from what it says to what is read on the screen. */
 
-import type { Said } from '../box/talk'
+import type { Said, Word } from '../box/talk'
 import { Track } from '../movie/clips'
 
 const PER_SECOND = 16000
@@ -34,25 +34,42 @@ export async function soundOf(oFile: Blob, fSeconds: number): Promise<Float32Arr
 
 /** What fits in a line that is read at a glance. */
 const LINE = 34
-/** Long sentences are shared out in lines, each one for as long as its letters take. */
-export function toLines(aSaid: Said[]): Said[] {
-  return aSaid.flatMap(({ from: fFrom, to: fTo, text: sText }) => {
-    const aLines: string[] = []
-    // As even as possible, so that a single word is not left alone in the last one
-    const iLong = Math.ceil(sText.length / Math.ceil(sText.length / LINE))
-    for (const sWord of sText.split(/\s+/)) {
-      const sLast = aLines.at(-1)
-      if (sLast !== undefined && sLast.length < iLong && sLast.length + sWord.length < LINE) aLines[aLines.length - 1] = `${sLast} ${sWord}`
-      else aLines.push(sWord)
+/** When nobody talks for this long, what was written goes away. */
+const PAUSE = 0.6
+export interface Line {
+  from: number
+  to: number
+  text: string
+  who?: number
+}
+const lengthOf = (aWords: Word[]): number => aWords.reduce((iSum, { text: sText }) => iSum + sText.length + 1, -1)
+/** What is read at once: it changes with a pause, when someone else talks, or when it no longer fits. */
+export function toLines(aSaid: Said[]): Line[] {
+  const aRuns: Word[][] = []
+  for (const { words: aWords } of aSaid)
+    for (const [i, oWord] of aWords.entries()) {
+      const oLast = aWords[i - 1]
+      if (!oLast || oWord.from - oLast.to > PAUSE || oWord.who !== oLast.who) aRuns.push([oWord])
+      else aRuns.at(-1)!.push(oWord)
     }
-    const iAll = aLines.reduce((iSum, sLine) => iSum + sLine.length, 0)
-    let iRead = 0
-    return aLines.map((sLine) => {
-      const fStart = fFrom + ((fTo - fFrom) * iRead) / iAll
-      iRead += sLine.length
-      return { from: fStart, to: fFrom + ((fTo - fFrom) * iRead) / iAll, text: sLine }
-    })
+  const aLines = aRuns.flatMap((aRun) => {
+    // As even as possible, so that a single word is not left alone in the last one
+    const iAll = lengthOf(aRun)
+    const iLong = Math.ceil(iAll / Math.ceil(iAll / LINE))
+    const aShared: Word[][] = [[]]
+    for (const oWord of aRun) {
+      const aLast = aShared.at(-1)!
+      if (aLast.length && (lengthOf(aLast) >= iLong || lengthOf([...aLast, oWord]) > LINE)) aShared.push([oWord])
+      else aLast.push(oWord)
+    }
+    return aShared
+  })
+  return aLines.map((aWords, i): Line => {
+    const fEnd = aWords.at(-1)!.to
+    const fNext = aLines[i + 1]?.[0].from ?? Infinity
+    // It stays for a moment, and if the next one comes soon there is no blink between them
+    return { from: aWords[0].from, to: fNext - fEnd < PAUSE ? fNext : fEnd + 0.25, text: aWords.map(({ text: sText }) => sText).join(' '), ...(aWords[0].who !== undefined && { who: aWords[0].who }) }
   })
 }
-export const lineAt = (aLines: Said[], fTime: number): string => aLines.find(({ from: fFrom, to: fTo }) => fTime >= fFrom && fTime < fTo)?.text ?? ''
-export const countWords = (aSaid: Said[]): number => aSaid.reduce((iSum, { text: sText }) => iSum + sText.split(/\s+/).filter(Boolean).length, 0)
+export const lineAt = (aLines: Line[], fTime: number): Line | undefined => aLines.find(({ from: fFrom, to: fTo }) => fTime >= fFrom && fTime < fTo)
+export const countWords = (aSaid: Said[]): number => aSaid.reduce((iSum, { words: aWords }) => iSum + aWords.length, 0)

@@ -7,7 +7,7 @@ const NOTES = 80
 export const COLUMNS = 3000
 
 /** Pieces that can no longer be halved are added up one by one: with 400 points, they are of 25. */
-function spectrum(aReal: Float64Array): { re: Float64Array; im: Float64Array } {
+export function spectrum(aReal: Float64Array): { re: Float64Array; im: Float64Array } {
   const n = aReal.length
   const re = new Float64Array(n)
   const im = new Float64Array(n)

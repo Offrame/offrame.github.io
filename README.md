@@ -44,4 +44,4 @@ Trabaja dentro del dispositivo, en una sala cerrada (`src/box/`, montada por `sc
 - Es una página sin dirección propia dentro de un `iframe` con `sandbox`. No puede ver la app, ni sus proyectos, ni su propia web, y su política de seguridad no le deja pedir nada a nadie.
 - La política de la app lleva la huella SHA-256 del código de la sala. Si cambia una letra, el navegador no lo ejecuta.
 - Los modelos salen de la propia web de la app, se comprueba la huella de cada uno (`src/ai/models.ts`) y se le entregan a la sala. De ella solo sale lo que se le ha pedido.
-- `scripts/models.ts` reúne los modelos al montar la app, y `scripts/edgetam.py` es el que pasó EdgeTAM a ONNX.
+- `scripts/models.ts` reúne los modelos al montar la app. `scripts/trim.ts` les quita lo que nadie usa y deja ver a qué parte del sonido mira Whisper en cada palabra, sin tocar sus números. Y `scripts/edgetam.py` es el que pasó EdgeTAM a ONNX.

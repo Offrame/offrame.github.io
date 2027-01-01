@@ -8,7 +8,7 @@ export type Pen = OffscreenCanvasRenderingContext2D
 export interface Shot {
   file: Blob
   seconds: number
-  paint: (oPen: Pen, oFrame: VideoSample, fTime: number, iFrame: number) => void
+  paint: (oPen: Pen, oFrame: VideoSample, fTime: number, iFrame: number) => void | Promise<void>
 }
 export const fit = (w: number, h: number, iShort: number): Size => {
   const fScale = Math.min(1, iShort / Math.min(w, h))
@@ -43,7 +43,7 @@ export async function film(aShots: Shot[], oSize: Size, onProgress: (fDone: numb
           let iFrame = 0
           for await (const oFrame of oClip.frames(Array.from({ length: iFrames }, (_, i) => i / RATE))) {
             if (oFrame) {
-              put(oPen, oFrame, iFrame / RATE, iFrame)
+              await put(oPen, oFrame, iFrame / RATE, iFrame)
               oFrame.close()
             }
             await oPicture.add(iDone / RATE, 1 / RATE)

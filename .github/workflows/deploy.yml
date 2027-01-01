@@ -34,6 +34,7 @@ jobs:
             public/ai/*.wasm
             public/ai/words.json
             public/ai/hear-*
+            public/ai/voices.onnx
           key: models-${{ hashFiles('src/ai/models.ts') }}
       - run: node scripts/models.ts
       - run: npm run build

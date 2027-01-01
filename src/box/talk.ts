@@ -7,10 +7,19 @@ export interface Picture {
   h: number
   points: Uint8ClampedArray<ArrayBuffer>
 }
+export interface Word {
+  from: number
+  to: number
+  text: string
+  /** Which of the voices says it, if they have been told apart. */
+  who?: number
+}
+/** A sentence, with its words one by one. */
 export interface Said {
   from: number
   to: number
   text: string
+  words: Word[]
 }
 export interface Heard {
   language: string
@@ -19,6 +28,13 @@ export interface Heard {
   stuck: boolean
   /** How many times it has had to listen. */
   tries: number
+}
+/** Who says each word, with a number from zero in the order in which they begin to talk. */
+export interface Told {
+  /** How many voices it thinks that there are. */
+  found: number
+  /** Who says each word if there is one person, if there are two… It may be wrong, and whoever was there knows how many they were. */
+  by: number[][]
 }
 export interface Point {
   x: number
@@ -36,7 +52,8 @@ export interface Mask {
 
 /** What can be asked for, with what goes in and what comes out. */
 export interface Skills {
-  start: { in: { engine: Bytes; graphics: boolean }; out: { graphics: boolean; why: string } }
+  /** The engine is not needed by what has its own way of using the graphics chip. */
+  start: { in: { engine: Bytes | null; graphics: boolean }; out: { graphics: boolean; halves: boolean; why: string } }
   /** How much memory it has come to need, in bytes, without what the graphics chip has of its own. */
   weigh: { in: null; out: number }
   /** To hear, first it listens to all the sounds and then it writes them down: that way the two halves of the model are never in memory at once. */
@@ -45,6 +62,9 @@ export interface Skills {
   listen: { in: { sound: Float32Array<ArrayBuffer> }; out: number }
   learnToWrite: { in: { decoder: Bytes; words: Bytes }; out: void }
   write: { in: { which: number; language: string | null }; out: Heard }
+  /** To tell the voices apart. It is the last thing: the other two halves are no longer there. */
+  learnToTell: { in: { voices: Bytes }; out: void }
+  tell: { in: { which: number; words: Word[] }; out: Told }
   learnToFollow: { in: { places: Bytes; see: Bytes; remember: Bytes; draw: Bytes; keep: Bytes }; out: void }
   /** The first frame, and what is pointed at in it. Without a picture, the points are for the one it already has. */
   point: { in: { picture: Picture | null; points: Point[] }; out: Mask }
@@ -54,7 +74,10 @@ export interface Skills {
   /** What each part has taken, of the frames that have been measured. */
   followSpent: { in: null; out: Record<string, number> }
   learnToSharpen: { in: { sharpen: Bytes }; out: void }
-  sharpen: { in: { picture: Picture; times: 2 | 4 }; out: Picture }
+  /** A few frames from all over the video, so that it gets used to how it is. */
+  getUsedTo: { in: { pictures: Picture[] }; out: void }
+  /** The same picture, twice as wide and as high. */
+  sharpen: { in: { picture: Picture }; out: Picture }
 }
 export type Skill = keyof Skills
 export interface Asked {

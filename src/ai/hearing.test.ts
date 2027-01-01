@@ -1,26 +1,58 @@
 import { describe, expect, it } from 'vitest'
 import { countWords, lineAt, toLines } from './hearing'
-import { choose, END, isStuck, ZERO } from '../box/words'
+import { group, turnsOf } from '../box/people'
+import { choose, END, repeatsFrom, stuckFrom, ZERO } from '../box/words'
 import { fromHalf, toHalf } from '../box/half-numbers'
 import { picture, piecesOf } from '../box/sound'
+import type { Said, Word } from '../box/talk'
+import { follow, tighten, voiceFrom } from '../box/when'
 import { trim } from '../../scripts/trim'
 
 const ODDS = 51865
 
+const said = (fFrom: number, sText: string, fEach = 0.3, iWho?: number): Said => {
+  const aWords = sText.split(' ').map((text, i): Word => ({ from: fFrom + i * fEach, to: fFrom + (i + 1) * fEach, text, ...(iWho !== undefined && { who: iWho }) }))
+  return { from: fFrom, to: aWords.at(-1)!.to, text: sText, words: aWords }
+}
 describe('subtitles', () => {
-  const aSaid = [{ from: 2, to: 6, text: 'Quiero ver si entiende lo que digo, aunque haya ruido de fondo.' }]
+  const sText = 'Quiero ver si entiende lo que digo, aunque haya ruido de fondo.'
   it('shares a long sentence out in lines that are read at a glance', () => {
-    const aLines = toLines(aSaid)
-    expect(aLines.map(({ text }) => text).join(' ')).toBe(aSaid[0].text)
+    const aLines = toLines([said(2, sText)])
+    expect(aLines.map(({ text }) => text).join(' ')).toBe(sText)
+    expect(aLines).toHaveLength(2)
     for (const { text } of aLines) expect(text.length).toBeLessThanOrEqual(36)
     expect(aLines[0].from).toBe(2)
-    expect(aLines.at(-1)!.to).toBeCloseTo(6)
-    for (let i = 1; i < aLines.length; i++) expect(aLines[i].from).toBeCloseTo(aLines[i - 1].to)
+    expect(aLines[0].to).toBeCloseTo(aLines[1].from)
   })
-  it('shows nothing when nothing is said', () => {
-    expect(lineAt(toLines(aSaid), 1)).toBe('')
-    expect(lineAt(toLines(aSaid), 2.1)).toContain('Quiero')
-    expect(countWords(aSaid)).toBe(12)
+  it('shows nothing while nobody talks', () => {
+    const aLines = toLines([said(2, 'Hola a todos'), said(6, 'Seguimos')])
+    expect(lineAt(aLines, 1)).toBeUndefined()
+    expect(lineAt(aLines, 2.1)?.text).toBe('Hola a todos')
+    expect(lineAt(aLines, 4)).toBeUndefined()
+    expect(lineAt(aLines, 6.1)?.text).toBe('Seguimos')
+    expect(countWords([said(2, sText)])).toBe(12)
+  })
+  it('changes line when someone else talks', () => {
+    const oBoth = said(1, '¿Vienes? Sí')
+    oBoth.words[0].who = 0
+    oBoth.words[1].who = 1
+    expect(toLines([oBoth]).map(({ text, who }) => [text, who])).toEqual([['¿Vienes?', 0], ['Sí', 1]])
+  })
+})
+
+describe('when each word is said', () => {
+  // Three words that are looked at in the frames 10 to 20, 30 to 35 and 35 to 60, and a last look for the end
+  const aWhere = [[10, 20], [30, 35], [35, 60], [70, 80]]
+  const aRows = aWhere.map(([iFrom, iTo]) => Float32Array.from({ length: 80 }, (_, x) => (x >= iFrom && x < iTo ? 1 : 0.01)))
+  it('follows what is looked at', () => {
+    const aBegins = follow(aRows, 1, 80)
+    for (const [i, iBegins] of aBegins.entries()) if (i) expect(Math.abs(iBegins - aWhere[i][0])).toBeLessThanOrEqual(10)
+    expect([...aBegins].sort((a, b) => a - b)).toEqual(aBegins)
+  })
+  it('leaves the silence out of the word', () => {
+    const aLoud = Float32Array.from({ length: 100 }, (_, x) => (x >= 20 && x < 40 ? -20 : -60))
+    expect(tighten(0.1, 1.2, aLoud, voiceFrom(aLoud))).toEqual([0.4, 0.8])
+    expect(voiceFrom(new Float32Array(100).fill(-30))).toBeNull()
   })
 })
 
@@ -36,9 +68,43 @@ describe('what Whisper may say', () => {
   it('says a word after opening a sentence', () => expect(choose(odds([500, 1], [ZERO + 40, 9]), [ZERO])).toBe(500))
   it('can end', () => expect(choose(odds([END, 9]), [ZERO, 500, ZERO + 40])).toBe(END))
   it('notices that it repeats itself', () => {
-    expect(isStuck(Array(8).fill(7))).toBe(true)
-    expect(isStuck([1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4])).toBe(true)
-    expect(isStuck([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])).toBe(false)
+    expect(stuckFrom(Array(8).fill(7))).toBe(1)
+    // The first time stays, and also what it had said before
+    expect(stuckFrom([ZERO, 9, ...Array(5).fill([1, 2, 3, 4]).flat()])).toBe(6)
+    expect(stuckFrom([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])).toBe(null)
+  })
+})
+
+describe('what it says over and over', () => {
+  it('goes, even if it is not exactly the same', () => {
+    const aGood = [1, 2, 3, 4, 5]
+    const aEcho = Array.from({ length: 8 }, (_, i) => [20, 21, 22, 30 + (i % 3)]).flat()
+    expect(repeatsFrom([...aGood, ...aEcho])).toBe(aGood.length + 8)
+    expect(repeatsFrom(Array.from({ length: 60 }, (_, i) => i * 7 + 1))).toBe(null)
+  })
+})
+
+describe('who talks', () => {
+  /** Two voices that do not look alike, with something different each time. */
+  const voice = (iWho: number, iTime: number): Float32Array => {
+    const aVoice = Float32Array.from({ length: 16 }, (_, i) => (i === iWho ? 1 : i === 8 + (iTime % 8) ? 0.4 : 0))
+    const fSize = Math.hypot(...aVoice)
+    return aVoice.map((f) => f / fSize)
+  }
+  it('finds out how many there are, in the order in which they begin to talk', () => {
+    const aWho = [3, 3, 5, 3, 5, 5]
+    const { found, by } = group(aWho.map(voice), aWho.map(() => 2))
+    expect(found).toBe(2)
+    expect(by[1]).toEqual([0, 0, 1, 0, 1, 1])
+    expect(by[0]).toEqual([0, 0, 0, 0, 0, 0])
+  })
+  it('does not take a word on its own for another person', () => {
+    const aWho = [3, 3, 6, 3]
+    expect(group(aWho.map(voice), [2, 2, 0.4, 2]).found).toBe(1)
+  })
+  it('changes turn with a pause or at the end of a sentence', () => {
+    const word = (from: number, to: number, text: string): Word => ({ from, to, text })
+    expect(turnsOf([word(0, 0.3, 'Hola.'), word(0.3, 0.6, 'Sí'), word(0.6, 0.9, 'claro'), word(2, 2.3, 'Vale')]).map(({ first, last }) => [first, last])).toEqual([[0, 0], [1, 2], [3, 3]])
   })
 })
 

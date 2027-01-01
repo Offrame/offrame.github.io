@@ -50,7 +50,11 @@ export async function bring(aIds: ModelId[], onProgress: (fDone: number) => void
       }
     }
     await check(oFile, aData)
-    await oShelf.put(placeOf(oFile), new Response(aData, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(aData.length) } }))
+    try {
+      await oShelf.put(placeOf(oFile), new Response(aData, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(aData.length) } }))
+    } catch {
+      throw new Error('No hay sitio para guardarlo. En una ventana privada, el navegador deja muy poco.')
+    }
     iDone += oFile.bytes
   }
 }

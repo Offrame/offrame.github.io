@@ -2,8 +2,9 @@
 
 import { env } from '#engine'
 import { Eye } from './follow'
-import { Ear, Scribe } from './hear'
+import { Ear, Scribe, type Recording } from './hear'
 import { Lens } from './sharpen'
+import { Teller } from './voices'
 import type { Answer, Asked, Skill, Skills } from './talk'
 
 /** The memory of the engine only grows: how large it is in the end is the most that it has needed. */
@@ -20,7 +21,8 @@ WebAssembly.Memory = new Proxy(Memory, {
 let bGraphics = false
 let oEar: Ear | null = null
 let oScribe: Scribe | null = null
-const aListened: Awaited<ReturnType<Ear['listen']>>[] = []
+let oTeller: Teller | null = null
+const aListened: Recording[] = []
 let oEye: Eye | null = null
 let oLens: Lens | null = null
 
@@ -29,12 +31,13 @@ const WORK: Work = {
   async start({ engine: oEngine, graphics: bWanted }) {
     env.wasm.numThreads = 1
     env.wasm.proxy = false
-    env.wasm.wasmBinary = oEngine
+    if (oEngine) env.wasm.wasmBinary = oEngine
     env.logLevel = 'fatal'
     const oChips = (navigator as { gpu?: GPU }).gpu
     const oChip = bWanted ? await oChips?.requestAdapter().catch(() => null) : null
-    bGraphics = !!oChip?.features.has('shader-f16')
-    return { graphics: bGraphics, why: !oChips ? 'aquí no hay WebGPU' : !oChip ? 'no deja usar el chip' : 'el chip no trabaja con medios números' }
+    const bHalves = !!oChip?.features.has('shader-f16')
+    bGraphics = bHalves
+    return { graphics: !!oChip, halves: bHalves, why: !oChips ? 'aquí no hay WebGPU' : !oChip ? 'no deja usar el chip' : 'el chip no trabaja con medios números' }
   },
   weigh: async () => aMemories.reduce((iSum, { buffer: oBuffer }) => iSum + oBuffer.byteLength, 0),
   async learnToListen({ encoder: oEncoder }) {
@@ -47,6 +50,12 @@ const WORK: Work = {
     oScribe = await Scribe.open(oDecoder, oWords)
   },
   write: ({ which: iWhich, language: sLanguage }, onProgress) => oScribe!.writeDown(aListened[iWhich], sLanguage, onProgress),
+  async learnToTell({ voices: oVoices }) {
+    await oScribe?.close()
+    oScribe = null
+    oTeller = await Teller.open(oVoices)
+  },
+  tell: ({ which: iWhich, words: aWords }, onProgress) => oTeller!.tell(aListened[iWhich].sound, aWords, onProgress),
   async learnToFollow(mFiles) {
     oEye = await Eye.open(mFiles, bGraphics)
   },
@@ -55,9 +64,10 @@ const WORK: Work = {
   follow: ({ picture: oPicture, measure: bMeasure }) => oEye!.follow(oPicture, bMeasure),
   followSpent: async () => oEye!.spent,
   async learnToSharpen({ sharpen: oFile }) {
-    oLens = await Lens.open(oFile, bGraphics)
+    oLens = await Lens.open(oFile)
   },
-  sharpen: ({ picture: oPicture, times: iTimes }, onProgress) => oLens!.sharpen(oPicture, iTimes, onProgress),
+  getUsedTo: ({ pictures: aPictures }) => oLens!.getUsedTo(aPictures),
+  sharpen: ({ picture: oPicture }) => oLens!.sharpen(oPicture),
 }
 
 /** Answers to what comes through that line, and to nothing else. */

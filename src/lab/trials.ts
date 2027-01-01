@@ -85,6 +85,11 @@ export function judge(oTrial: Trial, sWhat: string, sMark: Mark): void {
   oTrial.marks = { ...oTrial.marks, [sWhat]: sMark }
   keep()
 }
+/** Something that is known later, such as what the person puts right. */
+export function note(oTrial: Trial, oFacts: Facts): void {
+  Object.assign(oTrial.facts, oFacts)
+  keep()
+}
 export function wipeBook(): void {
   book.trials = []
   keep()

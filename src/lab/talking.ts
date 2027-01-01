@@ -1,9 +1,9 @@
-/* Whisper with videos of someone talking, and how long it takes to put them together with their subtitles. */
+/* Whisper with videos of someone talking, who says what, and how long it takes to put them together with their subtitles. */
 
-import { countWords, lineAt, soundOf, toLines } from '../ai/hearing'
+import { countWords, lineAt, soundOf, toLines, type Line } from '../ai/hearing'
 import { Room } from '../ai/room'
 import { take } from '../ai/shelf'
-import type { Said } from '../box/talk'
+import type { Said, Told } from '../box/talk'
 import { readClip } from '../movie/clips'
 import { film, fit, type Shot } from './film'
 import { round, trial, type Step, type Trial } from './trials'
@@ -23,15 +23,27 @@ export interface Heard {
   said: Said[]
   seconds: number
   spent: number
+  /** Who says each word, and how many people there are: it can be put right. */
+  told: Told | null
+  people: number
+  voices: Trial | null
+}
+/** What is read, with the voice that says each thing. */
+export function linesOf({ said: aSaid, told: oTold, people: iPeople }: Heard): Line[] {
+  const aWho = oTold?.by[iPeople - 1]
+  if (!aWho || iPeople < 2) return toLines(aSaid)
+  let iWord = 0
+  return toLines(aSaid.map((oOne) => ({ ...oOne, words: oOne.words.map((oWord) => ({ ...oWord, who: aWho[iWord++] })) })))
 }
 
 export type EarId = (typeof EARS)[number]['id']
 const megas = (iBytes: number): number => Math.round(iBytes / 1e6)
 
-/** First it listens to all the videos, and then it writes them down. */
+/** First it listens to all the videos, then it writes them down and in the end it tells the voices apart. */
 export async function hearAll(aTalks: Talk[], sEar: EarId, onHeard: (oHeard: Heard) => void): Promise<void> {
   const sName = EARS.find(({ id }) => id === sEar)!.name
   let oRoom: Room | null = null
+  const aDone: { which: number; heard: Heard }[] = []
   try {
     const oListened = await trial(`Whisper ${sName}, escuchar`, async (step) => {
       step('Sacando el sonido del vídeo')
@@ -71,15 +83,34 @@ export async function hearAll(aTalks: Talk[], sEar: EarId, onHeard: (oHeard: Hea
           spent: fSpent,
         }
       })
-      if (oDone) onHeard({ trial: oDone.trial, where: sWhere, ear: sName, said: oDone.said, seconds: fSeconds, spent: oDone.spent })
+      if (oDone) aDone.push({ which: i, heard: { trial: oDone.trial, where: sWhere, ear: sName, said: oDone.said, seconds: fSeconds, spent: oDone.spent, told: null, people: 1, voices: null } })
+    }
+    const aTalked = aDone.filter(({ heard: { said: aSaid } }) => countWords(aSaid))
+    for (const [i, { which: iWhich, heard: oHeard }] of aTalked.entries()) {
+      const oVoices = await trial(`Distinguir voces, ${oHeard.where}`, async (step) => {
+        const fStart = performance.now()
+        if (!i) {
+          step('Abriendo el modelo de las voces')
+          const [voices] = await take('voices')
+          await oRoom!.ask('learnToTell', { voices }, [voices.buffer])
+        }
+        step('Distinguiendo las voces')
+        const oTold = await oRoom!.ask('tell', { which: iWhich, words: oHeard.said.flatMap(({ words: aWords }) => aWords) }, [], (fDone) => step('Distinguiendo las voces', fDone))
+        return { facts: { con: sName, voces: oTold.found, segundos: round((performance.now() - fStart) / 1000, 2), memoriaMB: megas(await oRoom!.ask('weigh', null)) }, told: oTold }
+      })
+      if (oVoices) Object.assign(oHeard, { told: oVoices.told, people: oVoices.told.found, voices: oVoices.trial })
     }
   } finally {
     ;(oRoom as Room | null)?.close()
+    for (const { heard: oHeard } of aDone) onHeard(oHeard)
   }
 }
 
-function write(oPen: OffscreenCanvasRenderingContext2D, sText: string, w: number, h: number): void {
-  if (!sText) return
+/** A colour for each voice. All of them are read well over black. */
+export const INKS = ['#fff', '#ffd84d', '#7fe3ff', '#ff9ed2', '#a6f59a', '#ffb27a']
+function write(oPen: OffscreenCanvasRenderingContext2D, oLine: Line | undefined, w: number, h: number): void {
+  if (!oLine) return
+  const { text: sText, who: iWho = 0 } = oLine
   const fLetter = Math.min(w, h) * 0.058
   oPen.font = `700 ${fLetter}px Archivo, system-ui, sans-serif`
   oPen.textAlign = 'center'
@@ -90,7 +121,7 @@ function write(oPen: OffscreenCanvasRenderingContext2D, sText: string, w: number
   oPen.beginPath()
   oPen.roundRect((w - fWide) / 2, y - fLetter * 0.85, fWide, fLetter * 1.7, fLetter * 0.25)
   oPen.fill()
-  oPen.fillStyle = '#fff'
+  oPen.fillStyle = INKS[iWho]
   oPen.fillText(sText, w / 2, y + fLetter * 0.05, w * 0.9)
 }
 /** The videos one after another, twice, with what is said in each one written on them. */
@@ -100,7 +131,8 @@ export const putTogether = (aTalks: Talk[], aHeard: Heard[]) =>
     const aClips = await Promise.all(aTalks.map(async (oTalk) => ({ ...oTalk, ...(await readClip(oTalk.file)) })))
     const oSize = fit(aClips[0].w, aClips[0].h, 1080)
     const aOnce = aClips.map(({ file: oFile, where: sWhere, seconds: fSeconds, w, h }): Shot => {
-      const aLines = toLines(aHeard.findLast((oHeard) => oHeard.where === sWhere)?.said ?? [])
+      const oHeard = aHeard.findLast((oOne) => oOne.where === sWhere)
+      const aLines = oHeard ? linesOf(oHeard) : []
       const fScale = Math.min(oSize.w / w, oSize.h / h)
       return {
         file: oFile,

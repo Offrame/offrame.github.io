@@ -1,7 +1,7 @@
 {
   "name": "offrame",
   "private": true,
-  "version": "0.17.0",
+  "version": "0.18.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -52,6 +52,7 @@
     "@fontsource/space-mono": "^6.0.2",
     "@fontsource/special-elite": "^6.0.0",
     "@fontsource/teko": "^6.0.0",
+    "@websr/websr": "0.2.0",
     "libheif-js": "^1.23.7",
     "mediabunny": "^1.66.8",
     "onnxruntime-web": "1.31.1",

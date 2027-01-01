@@ -30,7 +30,7 @@ export class Room {
     }
     addEventListener('message', this.onFall)
   }
-  static async open(sEngine: Engine): Promise<Room> {
+  static async open(sEngine: Engine, bModels = true): Promise<Room> {
     const { default: sPage } = sEngine === 'graphics' ? await import('virtual:room/graphics') : await import('virtual:room/processor')
     const oFrame = document.createElement('iframe')
     // It may run its code and nothing else: for the browser, it is a stranger to this site
@@ -46,8 +46,10 @@ export class Room {
     const oRoom = new Room(oFrame, oOwn)
     oFrame.contentWindow!.postMessage(null, '*', [oIts])
     try {
-      const [oFile] = await take(sEngine)
-      const { graphics: bGraphics, why: sWhy } = await oRoom.ask('start', { engine: oFile, graphics: sEngine === 'graphics' }, [oFile.buffer])
+      const oFile = bModels ? (await take(sEngine))[0] : null
+      const { graphics: bChip, halves: bHalves, why: sWhy } = await oRoom.ask('start', { engine: oFile, graphics: sEngine === 'graphics' }, oFile ? [oFile.buffer] : [])
+      // The models are made of half numbers
+      const bGraphics = bModels ? bHalves : bChip
       return Object.assign(oRoom, { graphics: bGraphics, why: bGraphics ? '' : sWhy })
     } catch (oError) {
       oRoom.close()
@@ -69,6 +71,13 @@ export class Room {
       }
     }
     return Object.assign(await Room.open('processor'), { why: sWhy })
+  }
+  /** For what talks to the graphics chip on its own, without an engine, and cannot do without it. */
+  static async openChip(): Promise<Room> {
+    const oRoom = await Room.open('graphics', false)
+    if (oRoom.graphics) return oRoom
+    oRoom.close()
+    throw new Error(`Esto necesita el chip gráfico, y ${oRoom.why}.`)
   }
   get engine(): string {
     return this.graphics ? 'chip gráfico' : `procesador (${this.why})`

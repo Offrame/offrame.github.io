@@ -9,19 +9,22 @@ what is going to be pasted in a chat does not give anything away.
 import re
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
 PAGE = 'http://localhost:4175/'
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 MEDIA = Path(__file__).parent / 'media'
-# Someone says «Hola, hoy estoy probando el editor de vídeo», and a red ball goes from left to right
-VOICE, BALL = str(MEDIA / 'voz.mp4'), str(MEDIA / 'pelota.mp4')
+# Someone says «Hola, hoy estoy probando el editor de vídeo», a red ball goes from left to right, and something very small:
+# without a real graphics chip, a frame of a normal size takes minutes
+VOICE, BALL, TINY = str(MEDIA / 'voz.mp4'), str(MEDIA / 'pelota.mp4'), str(MEDIA / 'mini.mp4')
 SLOW = 400_000
 
 with sync_playwright() as p:
-    oBrowser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-    oContext = oBrowser.new_context(viewport={'width': 430, 'height': 932}, has_touch=True)
+    # With a folder of its own, as a normal window: in a private one, the browser leaves room for the models or not by chance
+    oFolder = TemporaryDirectory()
+    oContext = p.chromium.launch_persistent_context(oFolder.name, executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader'], viewport={'width': 430, 'height': 932}, has_touch=True)
     oPage = oContext.new_page()
     aWrong, aAsked = [], []
     oPage.on('pageerror', lambda oError: aWrong.append(str(oError)))
@@ -84,20 +87,23 @@ with sync_playwright() as p:
     expect(oPage.get_by_text('¿Lo recorta bien de principio a fin?')).to_have_count(2)
     print('It follows what it is told to')
 
-    oPage.get_by_label('Vídeo con poca calidad').set_input_files(BALL)
-    oPage.get_by_role('button', name='Mejorar unos fotogramas').click()
+    oPage.get_by_label('Vídeo con poca calidad').set_input_files(TINY)
+    oPage.get_by_role('button', name='Mejorar el vídeo').click()
     wait()
     assert not [oFrame for oFrame in oPage.frames if oFrame != oPage.main_frame], 'The room is still open'
-    expect(oPage.get_by_text('Un vídeo de 20 segundos tardaría')).to_be_visible()
-    oPage.get_by_role('button', name='Probar con más detalle').click()
+    oPage.get_by_role('button', name='Mejorarlo con más detalle').click()
     wait()
-    expect(oPage.get_by_text('Un vídeo de 20 segundos tardaría')).to_have_count(2)
-    print('It sharpens')
+    expect(oPage.get_by_text('¿Se ve estable, sin parpadeos?')).to_have_count(2)
+    # What was red, green and blue still is: the network darkens, and that is put right afterwards
+    aColours = oPage.locator('canvas[aria-label="El fotograma mejorado"]').first.evaluate("o => [0.17, 0.5, 0.83].map(f => [...o.getContext('2d').getImageData(o.width * f, o.height / 2, 1, 1).data].slice(0, 3))")
+    for i, aColour in enumerate(aColours):
+        assert abs(aColour[i] - 160) < 12 and all(abs(iOther - 60) < 12 for j, iOther in enumerate(aColour) if j != i), aColours
+    print('It sharpens the whole video, and the colours are still the same:', aColours)
     shoot('todo')
 
     sReport = oPage.locator('pre').inner_text()
     print(sReport)
-    for sNeeded in ('Conexiones a otros sitios: 0', 'texto: BIEN', 'perdido: 0', 'sinConexion: sí', 'Mejorar la resolución'):
+    for sNeeded in ('Conexiones a otros sitios: 0', 'texto: BIEN', 'perdido: 0', 'sinConexion: sí', 'Mejorar la resolución', 'sale: 192 × 128', 'Distinguir voces', 'voces: 1'):
         assert sNeeded in sReport, sNeeded
     assert 'error' not in sReport and 'cierre' not in sReport
     # Before, the precise one needed almost two gigas, and the iPhone closed the page
@@ -107,5 +113,6 @@ with sync_playwright() as p:
         assert not re.search(rf'\b{re.escape(sPrivate)}\b', sReport.lower()), f'The report gives away: {sPrivate}'
     print('What is pasted in the chat does not give anything away')
     assert not aWrong, aWrong
-    oBrowser.close()
+    oContext.close()
+    oFolder.cleanup()
 print('OK')
