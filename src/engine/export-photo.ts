@@ -3,8 +3,8 @@
 
 import { penOf } from './colour'
 import { intoLayer, seenThrough, tilesFor, WHOLE } from './recipe'
-import { smallSize, type Around, type Look, type Renderer } from './renderer'
-import { looksAround, reachOf } from './tone'
+import { reachAround, smallSize, type Around, type Look, type Renderer } from './renderer'
+import { reachOf } from './tone'
 
 /** A picture that is whole in memory: a photo that was opened, or a sheet that was painted. */
 export type Whole = ImageBitmap | HTMLCanvasElement
@@ -30,12 +30,12 @@ export const release = (...aCanvases: (OffscreenCanvas | HTMLCanvasElement)[]): 
 const shut = (oPicture?: Whole): void => (oPicture && 'close' in oPicture ? oPicture.close() : oPicture && release(oPicture))
 
 /** What surrounds each point of a whole picture, whatever its size. */
-export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas): Around {
+export function aroundOf(oRenderer: Renderer, oPicture: Whole | OffscreenCanvas, fReach = 1): Around {
   const { w: iWide, h: iHigh } = smallSize(oPicture.width, oPicture.height)
   const oSmall = new OffscreenCanvas(iWide, iHigh)
   penOf(oSmall, oRenderer.wide).drawImage(oPicture, 0, 0, iWide, iHigh)
   const oTexture = oRenderer.upload(oSmall)
-  const oAround = oRenderer.around(oTexture, iWide, iHigh)
+  const oAround = oRenderer.around(oTexture, iWide, iHigh, fReach)
   oRenderer.forget(oTexture)
   release(oSmall)
   return oAround
@@ -63,7 +63,8 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
     const oPath = intoLayer(oLayer.look, fAspect)
     const oWide = { w: oBox.w * oSize.w, h: oBox.h * oSize.h }
     const oPicture = await oLayer.open?.(Math.ceil(oWide.w))
-    const oAround = looksAround(oTone) ? aroundOf(oRenderer, oPicture ?? oPage) : undefined
+    const fReach = reachAround(oLayer.look)
+    const oAround = fReach ? aroundOf(oRenderer, oPicture ?? oPage, fReach) : undefined
     const oMaskSheet = oLayer.mask?.paint(Math.min(MASK_SIDE, oLayer.mask.page ? iLongest : Math.ceil(Math.max(oWide.w, oWide.h))))
     const oMask = oMaskSheet && { texture: oRenderer.upload(oMaskSheet), inverse: oLayer.mask!.inverse, page: oLayer.mask!.page }
     if (oMaskSheet) release(oMaskSheet)

@@ -4,6 +4,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.5', what: ['Dibujar: ocho pinceles y una goma que solo borra lo dibujado', 'Flechas, cuadros, círculos, bocadillos y más formas', 'Censura con mosaico, desenfoque o bloque, a pincel o por zonas'] },
   { name: '0.4', what: ['Texto: 40 fuentes y las tuyas, 20 estilos y los que guardes', 'Cada palabra puede tener su fuente, su color y su tamaño', 'Contornos, sombra, volumen, brillo, fondo, curva y relleno con degradado o con una foto', 'Coger colores de la foto', 'Poner el texto detrás de lo que quieras'] },
   { name: '0.3.1', what: ['Toca la herramienta abierta para cerrarla y ver bien la foto', 'Ajustar vuelve a su primer diseño, con más espacio'] },
   { name: '0.3', what: ['Ajustar completo: luz, color con HSL y curva, detalles e iluminación', '60 filtros en cinco grupos, y los tuyos', 'Recortar, girar, enderezar y corregir la perspectiva, sin perder nada', 'La foto guardada lleva la fecha de ese momento', 'Colores más fieles en las fotos del iPhone'] },

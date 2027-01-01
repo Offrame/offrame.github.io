@@ -2,7 +2,8 @@
    and it can be put away with the project: closing the app does not take away the way back. */
 
 import { complete } from '../engine/recipe'
-import type { Doc, Layer } from './model'
+import type { Ink } from '../ink/ink'
+import type { Doc, Layer, Stroke } from './model'
 
 export interface Step {
   doc: Doc
@@ -72,10 +73,21 @@ export class History {
       if (iPlace === undefined) mPlaces.set(oLayer, (iPlace = aPool.push(oLayer) - 1))
       return iPlace
     }
-    return { at: this.iAt - iFrom, steps: this.aSteps.slice(iFrom).map(({ doc: { layers: aLayers, ...oDoc }, label: sLabel }) => ({ label: sLabel, ...oDoc, layers: aLayers.map(place) })), pool: aPool }
+    // A drawing of a hundred strokes has a hundred versions, and each has almost all of them
+    const aLines: (Ink | Stroke)[] = []
+    const mLines = new Map<Ink | Stroke, number>()
+    const line = (oLine: Ink | Stroke): number => {
+      let iLine = mLines.get(oLine)
+      if (iLine === undefined) mLines.set(oLine, (iLine = aLines.push(oLine) - 1))
+      return iLine
+    }
+    const thin = (oLayer: Layer): ThinLayer => ({ ...oLayer, ...(oLayer.kind === 'draw' && { marks: oLayer.marks.map(line) }), ...(oLayer.mask && { mask: { ...oLayer.mask, strokes: oLayer.mask.strokes.map(line) } }) }) as ThinLayer
+    return { at: this.iAt - iFrom, steps: this.aSteps.slice(iFrom).map(({ doc: { layers: aLayers, ...oDoc }, label: sLabel }) => ({ label: sLabel, ...oDoc, layers: aLayers.map(place) })), pool: aPool.map(thin), lines: aLines }
   }
-  static unpack({ at: iAt, steps: aSteps, pool: aKept }: PackedHistory): History {
-    const aPool = aKept.map((oLayer) => ({ ...oLayer, recipe: complete(oLayer.recipe) }))
+  static unpack({ at: iAt, steps: aSteps, pool: aKept, lines: aLines = [] }: PackedHistory): History {
+    // Projects from before had the strokes in their place
+    const whole = <T>(oLine: T | number): T => (typeof oLine === 'number' ? (aLines[oLine] as T) : oLine)
+    const aPool = aKept.map((oLayer) => ({ ...oLayer, recipe: complete(oLayer.recipe), ...('marks' in oLayer && { marks: oLayer.marks.map(whole<Ink>) }), ...(oLayer.mask && { mask: { ...oLayer.mask, strokes: oLayer.mask.strokes.map(whole<Stroke>) } }) }) as Layer)
     return new History(aSteps.map(({ label: sLabel, layers: aLayers, ...oDoc }) => ({ label: sLabel, doc: { ...oDoc, layers: aLayers.map((iPlace) => aPool[iPlace]) } })), iAt)
   }
 }
@@ -83,5 +95,9 @@ export interface PackedHistory {
   at: number
   steps: (Omit<Doc, 'layers'> & { label: string; layers: number[] })[]
   /** Each layer once, however many steps it appears in. */
-  pool: Layer[]
+  pool: ThinLayer[]
+  /** And each stroke once, however many layers it appears in. */
+  lines?: (Ink | Stroke)[]
 }
+/** A layer with the numbers of its strokes instead of the strokes. */
+type ThinLayer = Layer

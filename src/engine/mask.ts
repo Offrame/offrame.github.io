@@ -33,8 +33,15 @@ function tipOf(fSoft: number, bShows: boolean, fRadius: number): OffscreenCanvas
 }
 
 /** Paints from one point of a stroke to its end. Each dot only ever adds: going over the same place twice changes nothing. */
-export function paintStroke(oPen: Pen, { points: aPoints, size: fSize, soft: fSoft, shows: bShows }: Stroke, iFrom = 0): void {
+export function paintStroke(oPen: Pen, { points: aPoints, size: fSize, soft: fSoft, shows: bShows, area: bArea }: Stroke, iFrom = 0): void {
   const { width: iWide, height: iHigh } = oPen.canvas
+  if (bArea) {
+    oPen.fillStyle = bShows ? '#fff' : '#000'
+    oPen.beginPath()
+    for (let i = 0; i < aPoints.length; i += 2) oPen.lineTo(aPoints[i] * iWide, aPoints[i + 1] * iHigh)
+    oPen.closePath()
+    return oPen.fill()
+  }
   const fRadius = Math.max(0.75, (fSize * iWide) / 2)
   const oTip = tipOf(fSoft, bShows, fRadius)
   oPen.globalCompositeOperation = bShows ? 'lighten' : 'darken'

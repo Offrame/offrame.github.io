@@ -6,7 +6,20 @@ import { BLUR, LAYER, MEASURE, SHOW, SPLIT, VERTEX } from './shaders'
 import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
 export type Picture = TexImageSource
+/** A way of covering what is under a layer. `size` goes from 0 to 100. */
+export interface Cover {
+  kind: 'mosaic' | 'blur' | 'solid'
+  size: number
+  colour: string
+}
+/** Side of each square of a mosaic, as a fraction of the longest side of the page. */
+export const cellOf = ({ size: iSize }: Cover): number => 0.007 + (iSize / 100) * 0.06
+/** How much further than usual what surrounds a point has to reach for it to be covered. */
+const coverReach = (oCover: Cover): number => (oCover.kind === 'mosaic' ? cellOf(oCover) / 0.055 : 0.25 + (oCover.size / 100) * 2.4)
+/** What a layer has to know of what surrounds each point before it is painted: how far it has to look, or nothing. */
+export const reachAround = ({ tone: oTone, cover: oCover }: Look): number => (oCover ? (oCover.kind === 'solid' ? 0 : coverReach(oCover)) : looksAround(oTone) ? 1 : 0)
 export interface Look extends Stand {
+  cover?: Cover
   opacity: number
   blend: Blend
   tone: Tone
@@ -180,7 +193,7 @@ export class Renderer {
     oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
   }
   /** Works out what surrounds each point from a small copy of the whole picture. */
-  around(oSmall: WebGLTexture, iWide: number, iHigh: number): Around {
+  around(oSmall: WebGLTexture, iWide: number, iHigh: number, fReach = 1): Around {
     const iLong = Math.max(iWide, iHigh)
     // The reach is a part of the picture, not a number of pixels: it is the same at any size
     const aAcross: [number, number] = [iLong / iWide / 130, 0]
@@ -194,8 +207,8 @@ export class Renderer {
     const oZones = this.sheet(iWide, iHigh, this.bFine)
     this.pass(BLUR, oOne.texture, oZones, aDown)
     const [oSoftOne, oSoft] = [this.sheet(iWide, iHigh), this.sheet(iWide, iHigh)]
-    this.pass(BLUR, oSmall, oSoftOne, [aAcross[0] * 0.8, 0])
-    this.pass(BLUR, oSoftOne.texture, oSoft, [0, aDown[1] * 0.8])
+    this.pass(BLUR, oSmall, oSoftOne, [aAcross[0] * 0.8 * fReach, 0])
+    this.pass(BLUR, oSoftOne.texture, oSoft, [0, aDown[1] * 0.8 * fReach])
     this.drop([oOne, oOther, oSoftOne])
     this.drop([oZones, oSoft], true)
     return { zones: oZones.texture, soft: oSoft.texture }
@@ -209,13 +222,13 @@ export class Renderer {
     if (oBackdrop) this.upload(oBackdrop, oFrom.texture)
     else this.clear(oFrom)
     // An adjustment that looks around needs to see all that is under it, also what is out of sight
-    const iLast = aLayers.findLastIndex((oDrawn) => !oDrawn.texture && !oDrawn.around && looksAround(oDrawn.look.tone))
+    const iLast = aLayers.findLastIndex((oDrawn) => !oDrawn.texture && !oDrawn.around && reachAround(oDrawn.look) > 0)
     let [oSmallFrom, oSmallTo] = iLast < 0 ? [] : this.smallSheets(fAspect)
     if (oSmallFrom) this.clear(oSmallFrom)
     aLayers.forEach((oDrawn, iLayer) => {
       let oAround = oDrawn.around
-      const bOwn = !oDrawn.texture && !oAround && looksAround(oDrawn.look.tone)
-      if (bOwn && oSmallFrom) oAround = this.around(oSmallFrom.texture, oSmallFrom.w, oSmallFrom.h)
+      const bOwn = !oDrawn.texture && !oAround && reachAround(oDrawn.look) > 0
+      if (bOwn && oSmallFrom) oAround = this.around(oSmallFrom.texture, oSmallFrom.w, oSmallFrom.h, reachAround(oDrawn.look))
       this.lay(oDrawn, oAround, oFrom, oTo, oView, fAspect)
       ;[oFrom, oTo] = [oTo, oFrom]
       if (oSmallFrom && oSmallTo && iLayer < iLast) {
@@ -268,6 +281,13 @@ export class Renderer {
     oGl.uniform4f(at('uPart'), oPart.x, oPart.y, oPart.w, oPart.h)
     oGl.uniform1f(at('uOpacity'), oLook.opacity)
     oGl.uniform1i(at('uBlend'), BLENDS.indexOf(oLook.blend))
+    const { cover: oCover } = oLook
+    oGl.uniform1i(at('uCover'), oCover ? ['mosaic', 'blur', 'solid'].indexOf(oCover.kind) + 1 : 0)
+    if (oCover) {
+      const fCell = cellOf(oCover) * Math.max(fAspect, 1)
+      oGl.uniform2f(at('uCell'), fCell / fAspect, fCell)
+      oGl.uniform3f(at('uCoverColour'), ...([1, 3, 5].map((i) => parseInt(oCover.colour.slice(i, i + 2), 16) / 255) as [number, number, number]))
+    }
     const bSilent = isSilent(oTone)
     oGl.uniform1i(at('uSilent'), bSilent ? 1 : 0)
     if (!bSilent) this.dial(at, oTone, oLook.span ?? spanOf(oLook.box.w * fAspect, oLook.box.h), !!oAround)

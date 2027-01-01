@@ -3,8 +3,9 @@
 
 import { canBeWide } from '../engine/colour'
 import { filterById } from '../engine/filters'
-import { BLENDS, CORNERS, follow, ontoDoc, PLAIN, WHOLE, type Blend, type Recipe, type Spot, type Stand } from '../engine/recipe'
-import type { Look } from '../engine/renderer'
+import { BLENDS, CORNERS, follow, ontoDoc, PLAIN, WHOLE, type Blend, type Box, type Recipe, type Spot, type Stand } from '../engine/recipe'
+import type { Cover, Look } from '../engine/renderer'
+import type { Ink } from '../ink/ink'
 import type { Fill, TextBody } from '../text/style'
 import { mix, toneOf, type Tone } from '../engine/tone'
 
@@ -40,6 +41,8 @@ export interface Stroke {
   size: number
   soft: number
   shows: boolean
+  /** It is not a line but everything that its points go around. */
+  area?: boolean
 }
 export interface Ramp {
   ax: number
@@ -75,6 +78,8 @@ export interface PhotoLayer extends LayerBase {
 }
 export interface AdjustLayer extends LayerBase {
   kind: 'adjust'
+  /** It does not change the light of what is under it: it covers it, so that it cannot be made out. */
+  cover?: Cover
 }
 /** Words. Its place is the one of the frame that the letters fill; what sticks out of it, such as a shadow, goes apart,
     so that giving it one does not move the text. */
@@ -88,11 +93,20 @@ export interface TextLayer extends LayerBase {
   margin: { x: number; y: number }
   place: Place
 }
-export type Placed = PhotoLayer | TextLayer
+/** What is drawn by hand. Its frame is as large as what there is in it, in the units of the drawing. */
+export interface DrawLayer extends LayerBase {
+  kind: 'draw'
+  marks: Ink[]
+  frame: Box
+  ratio: number
+  place: Place
+}
+export type Placed = PhotoLayer | TextLayer | DrawLayer
 export type Layer = Placed | AdjustLayer
 export const isPlaced = (oLayer?: Layer): oLayer is Placed => !!oLayer && oLayer.kind !== 'adjust'
-/** The mask of a photo goes with it. The one of a text or of an adjustment stays on the page: what is in front of a text
-    does not move when the text does. */
+/** Light and filters are for these. What is written, drawn or covered has its own colours. */
+export const takesLight = (oLayer?: Layer): boolean => oLayer?.kind === 'photo' || (oLayer?.kind === 'adjust' && !oLayer.cover)
+/** The mask of a photo goes with it. Any other stays on the page: what is in front of a text does not move when the text does. */
 export const masksPage = (oLayer: Layer): boolean => oLayer.kind !== 'photo'
 
 export interface Doc {
@@ -104,7 +118,7 @@ export interface Doc {
   layers: Layer[]
 }
 
-export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', text: 'Texto', adjust: 'Ajuste' }
+export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', text: 'Texto', draw: 'Dibujo', adjust: 'Ajuste' }
 export const BLEND_TEXT: Record<Blend, string> = {
   normal: 'Normal', multiply: 'Multiplicar', screen: 'Trama', overlay: 'Superponer', darken: 'Oscurecer', lighten: 'Aclarar', 'color-dodge': 'Sobreexponer',
   'color-burn': 'Subexponer', 'hard-light': 'Luz fuerte', 'soft-light': 'Luz suave', difference: 'Diferencia', color: 'Color', luminosity: 'Luminosidad',
@@ -125,7 +139,10 @@ const fresh = (sName: string): LayerBase => ({ id: newId(), name: sName, hidden:
 
 export const photoLayer = (sName: string, sPicture: string, fRatio: number, oPlace: Partial<Place> = {}): PhotoLayer => ({ ...fresh(sName), kind: 'photo', picture: sPicture, ratio: fRatio, place: { ...CENTRED, ...oPlace } })
 export const textLayer = (sName: string, oOwn: Pick<TextLayer, 'text' | 'ratio' | 'wide' | 'margin'>, oPlace: Partial<Place>): TextLayer => ({ ...fresh(sName), kind: 'text', ...oOwn, place: { ...CENTRED, ...oPlace } })
+export const drawLayer = (sName: string, oOwn: Pick<DrawLayer, 'marks' | 'frame' | 'ratio'>, oPlace: Partial<Place>): DrawLayer => ({ ...fresh(sName), kind: 'draw', ...oOwn, place: { ...CENTRED, ...oPlace } })
 export const adjustLayer = (sName: string): AdjustLayer => ({ ...fresh(sName), kind: 'adjust' })
+/** It begins covering nothing: what it covers is painted. */
+export const coverLayer = (sName: string, oCover: Cover): AdjustLayer => ({ ...adjustLayer(sName), cover: oCover, mask: { from: 'none', strokes: [], inverse: false } })
 /** The photo a project starts with. It begins locked: it is the floor everything else stands on. */
 export const newDoc = (sPicture: string, iWide: number, iHigh: number, bLively = false): Doc => ({ ...fitLimits(iWide, iHigh), ...(bLively && { wide: true }), layers: [{ ...photoLayer('Foto', sPicture, iWide / iHigh), locked: true }] })
 
@@ -155,7 +172,7 @@ export function standOf(oLayer: Layer, fAspect: number): Stand {
 /** And where what is painted of it is, which for a text is more than its frame. */
 export function lookOf(oLayer: Layer, fAspect: number): Look {
   const oStand = standOf(oLayer, fAspect)
-  const oShared = { opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer) }
+  const oShared = { opacity: oLayer.opacity / 100, blend: oLayer.blend, tone: toneOfLayer(oLayer), ...(oLayer.kind === 'adjust' && oLayer.cover && { cover: oLayer.cover }) }
   if (oLayer.kind !== 'text') return { ...oStand, ...oShared }
   const { x, y, w, h } = oStand.box
   const fEm = w / oLayer.wide
@@ -181,7 +198,7 @@ export const coverWidth = (fRatio: number, fAspect: number): number => Math.max(
 // ---- Edits -------------------------------------------------------------------------------------
 
 export const findLayer = (oDoc: Doc, sId: string): Layer | undefined => oDoc.layers.find((oLayer) => oLayer.id === sId)
-export const changeLayer = (oDoc: Doc, sId: string, oChange: Partial<LayerBase> | Partial<PhotoLayer> | Partial<TextLayer>): Doc => ({
+export const changeLayer = (oDoc: Doc, sId: string, oChange: Partial<LayerBase> | Partial<PhotoLayer> | Partial<TextLayer> | Partial<DrawLayer> | Partial<AdjustLayer>): Doc => ({
   ...oDoc,
   layers: oDoc.layers.map((oLayer) => (oLayer.id === sId ? ({ ...oLayer, ...oChange } as Layer) : oLayer)),
 })

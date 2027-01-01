@@ -3,11 +3,11 @@
    and then what is seen would not be what comes out. */
 
 import { penOf } from '../engine/colour'
+import { borrow, giveBack, sizeFor, type Sheet } from '../engine/sheets'
 import { areReady, EM, measure, penFont, strokeOf } from './fonts'
 import { layoutOf, type Layout, type Mark } from './layout'
 import type { Backing, Fill, TextBody, TextStyle } from './style'
 
-type Sheet = HTMLCanvasElement
 type Pen = OffscreenCanvasRenderingContext2D
 export type Filling = CanvasImageSource & { width: number; height: number }
 
@@ -44,39 +44,15 @@ export function marginOf(oBody: TextBody, oLayout: Layout): { x: number; y: numb
   return { x: reach(oLayout.over.x, oFar.x, oCast.x), y: reach(oLayout.over.y, oFar.y, oCast.y) }
 }
 
-// ---- Sheets to work on -------------------------------------------------------------------------
-
-const mIdle = { plain: [] as Sheet[], lively: [] as Sheet[] }
-const mLively = new WeakSet<Sheet>()
-function borrow(iWide: number, iHigh: number, bLively: boolean): Sheet {
-  const oSheet = mIdle[bLively ? 'lively' : 'plain'].pop() ?? document.createElement('canvas')
-  if (bLively) mLively.add(oSheet)
-  oSheet.width = iWide
-  oSheet.height = iHigh
-  return oSheet
-}
-/** Large ones are let go of: phones have very little memory for them. */
-function giveBack(...aSheets: Sheet[]): void {
-  for (const oSheet of aSheets) {
-    if (oSheet.width * oSheet.height > 4e6) oSheet.width = oSheet.height = 1
-    const aIdle = mIdle[mLively.has(oSheet) ? 'lively' : 'plain']
-    if (aIdle.length < 6) aIdle.push(oSheet)
-  }
-}
-
 // ---- Painting ----------------------------------------------------------------------------------
 
-const MOST_SIDE = 8192
-const MOST_PIXELS = 12e6
 /** `iWide` is the width of the whole sheet, margins included. The height follows. */
 export function paintText(oBody: TextBody, iWide: number, bLively: boolean, oFilling?: Filling, oInto: Sheet = document.createElement('canvas'), oLayout = layoutFor(oBody)): Sheet {
   const { style: oStyle } = oBody
   const oMargin = marginOf(oBody, oLayout)
   const fAcross = oLayout.wide + oMargin.x * 2
   const fDown = oLayout.high + oMargin.y * 2
-  const fScale = Math.min(iWide / fAcross, MOST_SIDE / Math.max(fAcross, fDown), Math.sqrt(MOST_PIXELS / (fAcross * fDown)))
-  const w = Math.max(1, Math.round(fAcross * fScale))
-  const h = Math.max(1, Math.round(fDown * fScale))
+  const { scale: fScale, w, h } = sizeFor(iWide, fAcross, fDown)
   oInto.width = w
   oInto.height = h
   const oPen = penOf(oInto, bLively)

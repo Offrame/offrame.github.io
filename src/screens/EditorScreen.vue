@@ -4,6 +4,7 @@ import AdjustPanel from '../editor/AdjustPanel.vue'
 import CropPanel from '../editor/CropPanel.vue'
 import CropStage from '../editor/CropStage.vue'
 import CurveBox from '../editor/CurveBox.vue'
+import DrawPanel from '../editor/DrawPanel.vue'
 import { canMove, setDesk, TOOLS, type ToolId } from '../editor/desk'
 import ExportSheet from '../editor/ExportSheet.vue'
 import FilterPanel from '../editor/FilterPanel.vue'
@@ -13,7 +14,7 @@ import Stage from '../editor/Stage.vue'
 import TextPanel from '../editor/TextPanel.vue'
 import Writer from '../editor/Writer.vue'
 import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
-import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, newId, photoLayer, placeInside, removeLayer } from '../project/model'
+import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, newId, photoLayer, placeInside, removeLayer, takesLight } from '../project/model'
 import { takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
 import Icon from '../ui/Icon.vue'
@@ -46,21 +47,21 @@ function choose(sTool: ToolId): void {
   if (bBack) return
   oDesk.tool = sTool
   oDesk.picking = null
-  // Light and filters are for photos: with a text in hand, they go back to the photo that was
-  if (sTool !== 'text' && sTool !== 'layers' && oSession.layer.value?.kind === 'text') oSession.selected.value = sGround
+  // Light and filters are for photos: with something else in hand, they go back to the photo that was
+  if ((sTool === 'adjust' || sTool === 'filters') && !takesLight(oSession.layer.value)) oSession.selected.value = sGround
   oDesk.layerView = 'list'
   oDesk.adjustView = 'dials'
   oDesk.apart = false
   if (sTool === 'crop') oDesk.crop = startCrop(oSession.doc.value)
 }
-/** The last layer in hand that was not a text. */
+/** The last layer in hand that light can be given to. */
 let sGround = oSession.doc.value.layers[0]?.id ?? ''
 watch(
   oSession.layer,
   (oLayer) => {
-    if (oLayer && oLayer.kind !== 'text') sGround = oLayer.id
-    // On a wide screen the list is always there, and choosing a text in it is asking for its controls
-    else if (oLayer && oDesk.wide && oDesk.tool !== 'text' && !oDesk.crop) oDesk.tool = 'text'
+    if (oLayer && takesLight(oLayer)) sGround = oLayer.id
+    // On a wide screen the list is always there, and choosing a text or a drawing in it is asking for its controls
+    else if (oLayer && oDesk.wide && !oDesk.crop) oDesk.tool = oLayer.kind === 'text' ? 'text' : 'draw'
     oDesk.picking = null
     if (!oSession.doc.value.layers.some(({ id: sId }) => sId === sGround)) sGround = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
   },
@@ -222,6 +223,7 @@ onBeforeUnmount(() => {
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
       <TextPanel v-else-if="oDesk.tool === 'text'" />
+      <DrawPanel v-else-if="oDesk.tool === 'draw'" />
       <AdjustPanel v-else-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
       <section v-else-if="oTool.later" class="later" :aria-label="oTool.name">
         <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>

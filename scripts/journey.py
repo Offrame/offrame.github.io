@@ -224,11 +224,42 @@ with sync_playwright() as p:
     assert fApart < 0.3, f'Taking a font out of the list has changed the text: {fApart}'
     shot('3-texto-hecho')
 
+    # Drawing: several strokes in one layer, an arrow in its own, and something covered
+    def drag(fFromX, fFromY, fToX, fToY, iSteps=12):
+        oPage.mouse.move(fFromX, fFromY)
+        oPage.mouse.down()
+        oPage.mouse.move(fToX, fToY, steps=iSteps)
+        oPage.mouse.up()
+
+    oPage.get_by_role('button', name='Dibujar').click()
+    oDraw = oPage.locator('.draw')
+    for sBrush, iDown in (('Neón', 90), ('Pincel', 120), ('Tiza', 150)):
+        oDraw.get_by_role('radio', name=sBrush, exact=True).click()
+        drag(fX - 120, fY + iDown, fX + 110, fY + iDown + 12)
+    oDraw.get_by_role('tab', name='Goma').click()
+    expect(oDraw).to_contain_text('Borra de «Dibujo»')
+    drag(fX, fY + 80, fX, fY + 170)
+    oDraw.get_by_role('tab', name='Formas').click()
+    drag(fX - 130, fY - 150, fX - 40, fY - 90)
+    expect(oPage.locator('polygon')).to_have_count(1)
+    oDraw.get_by_role('button', name='Color #3d8bff').click()
+    oDraw.get_by_role('tab', name='Censura').click()
+    drag(fX + 20, fY - 160, fX + 130, fY - 130)
+    oDraw.get_by_role('radio', name='Bloque').click()
+    oDraw.get_by_role('radio', name='Cuadro').click()
+    drag(fX + 40, fY - 110, fX + 130, fY - 80)
+    # A second finger says that it was not a stroke
+    touch('touchStart', (fX - 60, fY + 40))
+    touch('touchMove', (fX - 50, fY + 40))
+    touch('touchStart', (fX - 50, fY + 40), (fX + 50, fY + 40))
+    touch('touchEnd')
+    shot('3-dibujo')
+
     # Going back to the light is going back to the photo, and the text stays as a layer
     oPage.get_by_role('button', name='Ajustar').click()
     expect(oPage.locator('.adjust .whom')).to_have_text('Foto 3')
     oPage.get_by_role('button', name='Capas').click()
-    expect(oPage.locator('.list li')).to_have_count(4)
+    expect(oPage.locator('.list li')).to_have_count(8)
     expect(oPage.locator('.list li', has_text='Hola desde la cima')).to_contain_text('con máscara')
 
     # What is locked does not move

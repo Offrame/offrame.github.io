@@ -1,10 +1,12 @@
 /* What is on the desk while editing: which tool is in hand and how it is set. It is not part of the project. */
 
 import { inject, provide, reactive, shallowRef, type InjectionKey, type ShallowRef } from 'vue'
+import type { Cover } from '../engine/renderer'
+import { canGrow, shapeOf, type BrushId, type ShapeId } from '../ink/ink'
 import { hasCurve, PLAIN, type Curve, type Dial, type Recipe } from '../engine/recipe'
 import type { IconName } from '../ui/icons'
 import type { Crop } from '../project/crop'
-import type { Layer } from '../project/model'
+import type { AdjustLayer, Doc, DrawLayer, Layer } from '../project/model'
 import type { Session } from '../project/session'
 import type { Stretch } from '../text/spans'
 import type { Preview } from './preview'
@@ -22,7 +24,7 @@ export const TOOLS: Tool[] = [
   { id: 'adjust', name: 'Ajustar', icon: 'adjust' },
   { id: 'filters', name: 'Filtros', icon: 'filters' },
   { id: 'text', name: 'Texto', icon: 'text' },
-  { id: 'draw', name: 'Dibujar', icon: 'draw', later: 'Pinceles, formas, flechas y censura, en mosaico o con bloque opaco.' },
+  { id: 'draw', name: 'Dibujar', icon: 'draw' },
   { id: 'erase', name: 'Borrador', icon: 'erase', later: 'Borrar lo que sobra copiando lo que hay alrededor, y un tampón de clonar.' },
   { id: 'crop', name: 'Recortar', icon: 'crop' },
   { id: 'stickers', name: 'Stickers', icon: 'sticker', later: 'Recortar algo de una foto y colocarlo encima como una capa.' },
@@ -67,6 +69,25 @@ export const TEXT_VIEWS: { id: TextView; name: string }[] = [
   { id: 'shadow', name: 'Sombra' }, { id: 'back', name: 'Fondo' }, { id: 'bend', name: 'Curva' }, { id: 'gaps', name: 'Espaciado' }, { id: 'behind', name: 'Detrás' },
 ]
 
+export type InkView = 'brush' | 'shape' | 'cover' | 'rub'
+/** How what is drawn by hand will be. Sizes are in points of the screen: the closer it is seen, the finer it is drawn. */
+export interface InkDesk {
+  view: InkView
+  brush: BrushId
+  shape: ShapeId
+  colour: string
+  opacity: number
+  filled: boolean
+  sizes: Record<InkView, number>
+  /** With what it is covered and how: by hand, or a whole area in one go. */
+  cover: Cover['kind']
+  covers: Record<Cover['kind'], number>
+  coverColour: string
+  way: 'brush' | 'box' | 'oval'
+  /** The next stroke begins a layer of its own. */
+  fresh: boolean
+}
+
 export type LayerView = 'list' | 'blend' | 'place' | 'mask'
 export interface Desk {
   tool: ToolId
@@ -83,6 +104,7 @@ export interface Desk {
   writing: boolean
   /** Opens the keyboard on the chosen text. Whoever has the place to write gives it. */
   write: ((bAll?: boolean) => void) | null
+  ink: InkDesk
   /** Waiting for a colour to be taken from the photo. */
   picking: ((sColour: string) => void) | null
   adjustView: 'dials' | 'bands' | 'curve'
@@ -100,7 +122,7 @@ const DESK: InjectionKey<Desk> = Symbol('desk')
 const PREVIEW: InjectionKey<ShallowRef<Preview | null>> = Symbol('preview')
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: 'adjust', open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: 'adjust', open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -113,7 +135,27 @@ export const usePreview = (): ShallowRef<Preview | null> => inject(PREVIEW)!
 
 const hasLayers = (oDesk: Desk): boolean => oDesk.wide || oDesk.tool === 'layers'
 const hasText = (oDesk: Desk, oLayer?: Layer): boolean => oDesk.tool === 'text' && oLayer?.kind === 'text'
-/** A layer can be moved while the layers, or its text, are in hand, and not while what hides it is being painted. */
-export const canMove = (oDesk: Desk, oLayer?: Layer): boolean => oDesk.open && !oDesk.apart && !oDesk.crop && !oDesk.picking && (hasText(oDesk, oLayer) ? oDesk.textView !== 'behind' : hasLayers(oDesk) && oDesk.layerView !== 'mask')
-export const isMasking = (oDesk: Desk, oLayer?: Layer): boolean => oDesk.open && !oDesk.crop && !oDesk.picking && (hasText(oDesk, oLayer) ? oDesk.textView === 'behind' : hasLayers(oDesk) && oDesk.layerView === 'mask')
+const isFree = (oDesk: Desk): boolean => oDesk.open && !oDesk.apart && !oDesk.crop && !oDesk.picking
+/** One finger draws. */
+export const isDrawing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'draw'
+/** A layer can be moved while the layers, or its text, are in hand, and not while what hides it is being painted. While
+    drawing, only a shape can: to draw on top of something is not to move it. */
+export function canMove(oDesk: Desk, oLayer?: Layer): boolean {
+  if (!isFree(oDesk)) return false
+  if (oDesk.tool === 'draw') return oDesk.ink.view === 'shape' && !!shapeOf(oLayer)
+  return hasText(oDesk, oLayer) ? oDesk.textView !== 'behind' : hasLayers(oDesk) && oDesk.layerView !== 'mask'
+}
+export const isMasking = (oDesk: Desk, oLayer?: Layer): boolean => isFree(oDesk) && oDesk.tool !== 'draw' && (hasText(oDesk, oLayer) ? oDesk.textView === 'behind' : hasLayers(oDesk) && oDesk.layerView === 'mask')
 export const isCropping = (oDesk: Desk): boolean => !!oDesk.crop
+
+/** The drawing that goes on growing: the one in hand or, if it is another thing, the one that is on top of everything.
+    To rub out, any that can be seen will do. */
+export function drawingIn(oDesk: Desk, oDoc: Doc, oLayer?: Layer, bRub = false): DrawLayer | undefined {
+  const isGood = (oOne?: Layer): oOne is DrawLayer => oOne?.kind === 'draw' && !oOne.hidden && !oOne.locked && (bRub || (!shapeOf(oOne) && canGrow(oOne)))
+  if (!bRub && oDesk.ink.fresh) return undefined
+  if (isGood(oLayer)) return oLayer
+  const oTop = bRub ? oDoc.layers.findLast(isGood) : oDoc.layers.at(-1)
+  return isGood(oTop) ? oTop : undefined
+}
+/** The layer that covers in the way that is chosen, if there is one. */
+export const coverIn = (oDesk: Desk, oDoc: Doc): AdjustLayer | undefined => oDoc.layers.findLast((oLayer): oLayer is AdjustLayer => oLayer.kind === 'adjust' && oLayer.cover?.kind === oDesk.ink.cover && !oLayer.locked && !oLayer.hidden)

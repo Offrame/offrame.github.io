@@ -36,6 +36,10 @@ uniform bool uOnPage;  // The mask belongs to the page and not to the layer
 uniform float uOpacity;
 uniform int uBlend;
 
+uniform int uCover;       // 1: squares, 2: out of focus, 3: a colour
+uniform vec2 uCell;       // Size of each square, in fractions of the page
+uniform vec3 uCoverColour;
+
 uniform bool uSilent;  // Nothing is asked for: the colour goes through untouched
 uniform vec4 uLight;   // Light, middle, contrast, fade
 uniform vec4 uLocal;   // Shadows, highlights, detail, glow
@@ -238,7 +242,19 @@ void main() {
   vec2 oAway = min(oIn, 1.0 - oIn) / max(oPixel, 1e-7);
   float fStrength = oFlat.z > 0.0 ? clamp(min(oAway.x, oAway.y) + 0.502, 0.0, 1.0) : 0.0;
   if (fStrength <= 0.0) { oColor = oBack; return; }
-  float fMask = texture(uMask, uOnPage ? uView.xy + vAt * uView.zw : oIn).r;
+  vec2 oPage = uView.xy + vAt * uView.zw;
+  float fMask = texture(uMask, uOnPage ? oPage : oIn).r;
+  if (uCover == 1) {
+    // Each square is covered whole or not at all, and it is if anything in it is
+    vec2 oMiddle = (floor(oPage / uCell) + 0.5) * uCell;
+    float fMost = texture(uMask, oMiddle).r;
+    for (int i = 0; i < 8; i++) {
+      float fTurn = float(i) * 0.7853982;
+      fMost = max(fMost, texture(uMask, oMiddle + vec2(cos(fTurn), sin(fTurn)) * uCell * 0.45).r);
+    }
+    fMask = step(0.4, uInverse ? 1.0 - fMost : fMost);
+    if (uInverse) fMask = 1.0 - fMask;
+  }
   fStrength *= uOpacity * (uInverse ? 1.0 - fMask : fMask);
 
   vec4 oOwn = picture(oIn);
@@ -265,6 +281,11 @@ void main() {
     oFace = adjust(oFace, oCold, oWarm, fAround, oIn, oPixel);
   }
   vec3 oUnder = bare(oBack);
+  if (uCover > 0) {
+    oFace = uCover == 3 ? uCoverColour : bare(texture(uSoft, uCover == 1 ? (floor(oPage / uCell) + 0.5) * uCell : oPage));
+    // A colour also covers where there was nothing
+    if (uCover == 3) { oColor = vec4(oBack.rgb * (1.0 - fStrength) + oFace * fStrength, oBack.a + fStrength * (1.0 - oBack.a)); return; }
+  }
   if (uAdjusts) {
     oColor = vec4(mix(oUnder, blend(oUnder, oFace), fStrength) * oBack.a, oBack.a);
     return;

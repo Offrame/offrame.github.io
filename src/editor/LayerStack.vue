@@ -17,14 +17,15 @@ const fSpread = ref(1)
 const doc = computed(() => oSession.doc.value)
 const TILT = 57
 const rad = (fDegrees: number): number => (fDegrees * Math.PI) / 180
-const SHARE = 0.34
+/** How far each sheet is from the next, against its height. With many, they get closer so that they are still large. */
+const fShare = computed(() => Math.min(0.34, 1.7 / Math.max(1, doc.value.layers.length - 1)))
 /** The largest sheet with which the whole pile fits. */
 const oSheet = computed(() => {
   const { w, h } = doc.value
   const fSin = Math.abs(Math.sin(rad(-36)))
   const fCos = Math.cos(rad(-36))
-  const fScale = Math.min((oRoom.value.w * 0.88) / (w * fCos + h * fSin), (oRoom.value.h * 0.88) / ((w * fSin + h * fCos) * Math.cos(rad(TILT)) + (doc.value.layers.length - 1) * SHARE * h * Math.sin(rad(TILT))))
-  return { w: w * fScale, h: h * fScale, gap: SHARE * h * fScale }
+  const fScale = Math.min((oRoom.value.w * 0.88) / (w * fCos + h * fSin), (oRoom.value.h * 0.88) / ((w * fSin + h * fCos) * Math.cos(rad(TILT)) + (doc.value.layers.length - 1) * fShare.value * h * Math.sin(rad(TILT))))
+  return { w: w * fScale, h: h * fScale, gap: fShare.value * h * fScale }
 })
 const rise = (iLayer: number): number => (bOpen.value ? (iLayer - (doc.value.layers.length - 1) / 2) * oSheet.value.gap * fSpread.value : iLayer)
 
@@ -89,7 +90,7 @@ const pick = (sLayer: string): void => {
     <div class="world" :class="{ held: bHeld }" :style="{ width: `${oSheet.w}px`, height: `${oSheet.h}px`, transform: bOpen ? `rotateX(${TILT}deg) rotateZ(${fTurn}deg)` : 'rotateX(0deg) rotateZ(0deg)' }">
       <button v-for="(oLayer, iLayer) in doc.layers" :key="oLayer.id" type="button" class="sheet" :class="{ on: oLayer.id === oSession.selected.value, off: oLayer.hidden }" :aria-label="oLayer.name" :aria-pressed="oLayer.id === oSession.selected.value" :style="{ transform: `translateZ(${rise(iLayer)}px)` }" @click="pick(oLayer.id)">
         <canvas v-if="oLayer.kind !== 'adjust'" ref="sheets" :data-layer="oLayer.id" />
-        <span v-else class="change"><Icon name="adjust" :size="34" /></span>
+        <span v-else class="change"><Icon :name="oLayer.cover ? 'cover' : 'adjust'" :size="34" /></span>
       </button>
     </div>
   </div>
