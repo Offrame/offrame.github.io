@@ -62,7 +62,7 @@ const TERMS = [
 ]
 const GESTURES = [
   ['Un toque', 'elegir una capa'], ['Dos toques', 'ampliar, y volver a verla entera'], ['Dos toques en un texto', 'escribirlo'], ['Toque en la herramienta abierta', 'cerrarla'], ['Dos dedos', 'ampliar la foto, o girar y cambiar de tamaño la capa'],
-  ['Toque con dos dedos', 'deshacer'], ['Toque con tres dedos', 'rehacer'], ['Dos toques en una regla', 'dejarla a cero'],
+  ['Mantener pulsada una foto de un collage', 'cambiarla de sitio'], ['Toque con dos dedos', 'deshacer'], ['Toque con tres dedos', 'rehacer'], ['Dos toques en una regla', 'dejarla a cero'],
 ]
 </script>
 
@@ -90,6 +90,8 @@ const GESTURES = [
       <p v-else>Las versiones nuevas no entran hasta que las aceptas.</p>
       <button v-if="version.offer" type="button" class="act" :disabled="version.busy" @click="acceptVersion">{{ version.busy ? 'Actualizando…' : `Actualizar a la ${version.offer.name}` }}</button>
       <button v-else type="button" class="act" :disabled="bLooking" @click="look">{{ bLooking ? 'Mirando…' : 'Buscar una versión nueva' }}</button>
+      <h3>Qué ha traído cada una</h3>
+      <details v-for="oOne in CHANGES" :key="oOne.name"><summary><b>{{ oOne.name }}</b> {{ oOne.title }}</summary><ul><li v-for="sWhat in oOne.what" :key="sWhat">{{ sWhat }}</li></ul></details>
     </section>
 
     <section>
@@ -143,6 +145,16 @@ dd { margin: 0; }
 .act { justify-self: start; min-height: 48px; padding: 0 18px; border-radius: var(--r-control); background: var(--paper); font-weight: 650; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.8125rem; line-height: 1.45; color: var(--ink-soft); }
 dialog .act { justify-self: stretch; background: var(--ground); }
+h3 { margin-top: 6px; font-size: var(--t-body); font-weight: 650; }
+summary { display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--well); cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary b { min-width: 42px; font-variant-numeric: tabular-nums; }
+summary::after { content: '+'; margin-left: auto; font-size: 1.25rem; color: var(--ink-soft); }
+[open] summary::after { content: '−'; }
+details { margin-top: -10px; }
+h3 + details { margin-top: 0; }
+details ul { padding: 0 0 12px 44px; }
+details li { margin-top: 4px; font-size: var(--t-small); }
 .act.bad { color: var(--bad); }
 .act:disabled { opacity: 0.6; }
 </style>

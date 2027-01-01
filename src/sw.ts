@@ -2,7 +2,7 @@
 /* Keeps the app on the device, so that it opens with no connection, and guards the door to new versions:
    one that the person has not accepted refuses to be installed, and the one they have goes on working. */
 
-import { CHANGES } from './changes'
+import { CHANGES, since } from './changes'
 import { APPROVED, NOTES, OFFERED, readNote, writeNote, type Offer } from './lib/version-notes'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: { url: string; revision: string | null }[] }
@@ -18,9 +18,10 @@ const SHELF = `offrame-files-${VERSION}`
 
 self.addEventListener('install', (oEvent) => {
   const install = async (): Promise<void> => {
-    const oApproved = await readNote<{ version: string }>(APPROVED)
+    const oApproved = await readNote<{ version: string; name?: string }>(APPROVED)
     if (self.registration.active && oApproved && oApproved.version !== VERSION) {
-      await writeNote(OFFERED, { version: VERSION, ...CHANGES[0] } satisfies Offer)
+      // The ones from before this did not say their name: the last of them was 0.3.1
+      await writeNote(OFFERED, { version: VERSION, name: CHANGES[0].name, what: since(oApproved.name ?? '0.3.1') } satisfies Offer)
       throw new Error('This version waits for permission')
     }
     const oShelf = await caches.open(SHELF)
@@ -39,7 +40,7 @@ self.addEventListener('install', (oEvent) => {
 
 self.addEventListener('activate', (oEvent) => {
   const activate = async (): Promise<void> => {
-    await writeNote(APPROVED, { version: VERSION })
+    await writeNote(APPROVED, { version: VERSION, name: CHANGES[0].name })
     await (await caches.open(NOTES)).delete(OFFERED)
     for (const sName of await caches.keys()) if (sName !== SHELF && sName !== NOTES) await caches.delete(sName)
     await self.clients.claim()
