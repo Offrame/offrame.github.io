@@ -38,6 +38,11 @@ with sync_playwright() as p:
         oPage.wait_for_timeout(300)
         expect(oPage.locator('.doing')).to_have_count(0, timeout=SLOW)
 
+    def must(sText, iTimes):
+        oWhere = oPage.get_by_text(sText)
+        # What it has written down says why it could not
+        assert oWhere.count() == iTimes, f'{sText}: {oWhere.count()}\n' + oPage.locator('pre').inner_text()
+
     def shoot(sName):
         if SHOTS:
             oPage.screenshot(path=SHOTS / f'{sName}.png', full_page=True)
@@ -91,9 +96,10 @@ with sync_playwright() as p:
     oPage.get_by_role('button', name='Mejorar el vídeo').click()
     wait()
     assert not [oFrame for oFrame in oPage.frames if oFrame != oPage.main_frame], 'The room is still open'
+    must('¿Se ve estable, sin parpadeos?', 1)
     oPage.get_by_role('button', name='Mejorarlo con más detalle').click()
     wait()
-    expect(oPage.get_by_text('¿Se ve estable, sin parpadeos?')).to_have_count(2)
+    must('¿Se ve estable, sin parpadeos?', 2)
     # What was red, green and blue still is: the network darkens, and that is put right afterwards
     aColours = oPage.locator('canvas[aria-label="El fotograma mejorado"]').first.evaluate("o => [0.17, 0.5, 0.83].map(f => [...o.getContext('2d').getImageData(o.width * f, o.height / 2, 1, 1).data].slice(0, 3))")
     for i, aColour in enumerate(aColours):
