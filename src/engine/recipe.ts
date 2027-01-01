@@ -11,9 +11,11 @@ export interface Recipe {
   vignette: number
 }
 export const PLAIN: Recipe = { exposure: 0, contrast: 0, shadow: 0, saturation: 0, warmth: 0, fade: 0, vignette: 0 }
+export const isPlain = (oRecipe: Recipe): boolean => Object.values(oRecipe).every((fValue) => !fValue)
 
-export type Blend = 'normal' | 'multiply' | 'screen' | 'overlay'
-export const BLENDS: Blend[] = ['normal', 'multiply', 'screen', 'overlay']
+/** In the order the shader knows them. The names are the ones of the web standard, which are also Photoshop's. */
+export const BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'color', 'luminosity'] as const
+export type Blend = (typeof BLENDS)[number]
 
 /** Where something sits, as fractions of the document: it does not depend on the size it is drawn at. */
 export interface Box {
@@ -26,6 +28,10 @@ export const WHOLE: Box = { x: 0, y: 0, w: 1, h: 1 }
 
 export interface Look {
   box: Box
+  /** Turn around the centre of the box, in radians. */
+  turn?: number
+  flipX?: boolean
+  flipY?: boolean
   opacity: number
   blend: Blend
   recipe: Recipe
@@ -67,4 +73,30 @@ export function tilesFor(iWide: number, iHigh: number, iSide: number): Box[] {
   for (let iTop = 0; iTop < iHigh; iTop += iSide)
     for (let iLeft = 0; iLeft < iWide; iLeft += iSide) aTiles.push({ x: iLeft, y: iTop, w: Math.min(iSide, iWide - iLeft), h: Math.min(iSide, iHigh - iTop) })
   return aTiles
+}
+
+/** Takes a point of the document to a point of the layer: x' = a·x + c·y + e, y' = b·x + d·y + f.
+    `fAspect` is the width of the document divided by its height: a turn is only a turn in real proportions. */
+export type Path = [a: number, b: number, c: number, d: number, e: number, f: number]
+export function intoLayer({ box: oBox, turn: fTurn = 0, flipX: bFlipX, flipY: bFlipY }: Pick<Look, 'box' | 'turn' | 'flipX' | 'flipY'>, fAspect: number): Path {
+  const fCos = Math.cos(fTurn)
+  const fSin = Math.sin(fTurn)
+  const fWide = (bFlipX ? -1 : 1) / (oBox.w * fAspect)
+  const fHigh = (bFlipY ? -1 : 1) / oBox.h
+  const fMiddleX = (oBox.x + oBox.w / 2) * fAspect
+  const fMiddleY = oBox.y + oBox.h / 2
+  return [
+    fCos * fAspect * fWide, -fSin * fAspect * fHigh,
+    fSin * fWide, fCos * fHigh,
+    0.5 - (fCos * fMiddleX + fSin * fMiddleY) * fWide, 0.5 - (fCos * fMiddleY - fSin * fMiddleX) * fHigh,
+  ]
+}
+export const follow = ([a, b, c, d, e, f]: Path, x: number, y: number): { x: number; y: number } => ({ x: a * x + c * y + e, y: b * x + d * y + f })
+
+/** The piece of a layer that is seen through a piece of the document, or null when none of it is. */
+export function seenThrough(oPath: Path, oView: Box): Box | null {
+  const aCorners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([fX, fY]) => follow(oPath, oView.x + fX * oView.w, oView.y + fY * oView.h))
+  const aX = aCorners.map((oCorner) => oCorner.x)
+  const aY = aCorners.map((oCorner) => oCorner.y)
+  return overlap(WHOLE, { x: Math.min(...aX), y: Math.min(...aY), w: Math.max(...aX) - Math.min(...aX), h: Math.max(...aY) - Math.min(...aY) })
 }

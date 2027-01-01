@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { onMounted, ref, shallowRef } from 'vue'
+import { copyProject, listProjects, type Card } from '../project/session'
+import { dropProject } from '../project/vault'
+import Dialog from '../ui/Dialog.vue'
+import IconButton from '../ui/IconButton.vue'
+import { say, sayError } from '../ui/notice'
+
+const emit = defineEmits<{ open: [string]; leave: [] }>()
+const aCards = shallowRef<Card[] | null>(null)
+const oChosen = shallowRef<Card | null>(null)
+const bSure = ref(false)
+
+const load = async (): Promise<void> => void (aCards.value = await listProjects())
+onMounted(() => load().catch(sayError))
+
+const oClock = new Intl.RelativeTimeFormat('es', { numeric: 'auto' })
+function since(iThen: number): string {
+  const fMinutes = (iThen - Date.now()) / 60000
+  if (fMinutes > -1) return 'ahora mismo'
+  if (fMinutes > -60) return oClock.format(Math.round(fMinutes), 'minute')
+  if (fMinutes > -1440) return oClock.format(Math.round(fMinutes / 60), 'hour')
+  return oClock.format(Math.round(fMinutes / 1440), 'day')
+}
+async function act(work: () => Promise<void>, sDone: string): Promise<void> {
+  try {
+    await work()
+    await load()
+    say(sDone)
+  } catch (oError) {
+    sayError(oError)
+  } finally {
+    oChosen.value = null
+    bSure.value = false
+  }
+}
+</script>
+
+<template>
+  <main>
+    <header><IconButton icon="back" label="Volver al menú" @click="emit('leave')" /><h1>Proyectos</h1></header>
+    <p v-if="aCards && !aCards.length" class="empty">Todavía no hay ninguno. Cada foto que abras se guarda aquí sola, cifrada y solo en este dispositivo.</p>
+    <ul v-else-if="aCards">
+      <li v-for="oCard in aCards" :key="oCard.id">
+        <button type="button" class="open" @click="emit('open', oCard.id)">
+          <span class="frame"><img v-if="oCard.thumb" :src="oCard.thumb" alt="" /></span>
+          <b>{{ oCard.name }}</b>
+          <span>{{ since(oCard.changed) }}, {{ oCard.layers === 1 ? '1 capa' : `${oCard.layers} capas` }}</span>
+        </button>
+        <button type="button" class="more" :aria-label="`Opciones de ${oCard.name}`" @click="oChosen = oCard">Opciones</button>
+      </li>
+    </ul>
+
+    <Dialog v-if="oChosen" :title="oChosen.name" @close="((oChosen = null), (bSure = false))">
+      <template v-if="!bSure">
+        <p>{{ oChosen.w }} × {{ oChosen.h }} píxeles. Creado el {{ new Date(oChosen.created).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }) }}.</p>
+        <button type="button" class="act" @click="emit('open', oChosen!.id)">Abrir</button>
+        <button type="button" class="act" @click="act(() => copyProject(oChosen!), 'Proyecto duplicado')">Duplicar</button>
+        <button type="button" class="act bad" @click="bSure = true">Borrar</button>
+      </template>
+      <template v-else>
+        <p>Se borran el proyecto y las copias de sus fotos que guarda la app. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
+        <button type="button" class="act bad" @click="act(() => dropProject(oChosen!.id), 'Proyecto borrado')">Borrar «{{ oChosen.name }}»</button>
+        <button type="button" class="act" @click="bSure = false">Cancelar</button>
+      </template>
+    </Dialog>
+  </main>
+</template>
+
+<style scoped>
+main { max-width: 1080px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 4px) var(--edge) calc(env(safe-area-inset-bottom) + 32px); }
+header { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-left: -12px; }
+h1 { font-size: 1.5rem; font-weight: 750; font-stretch: 112%; letter-spacing: -0.02em; }
+.empty { margin-top: 24px; max-width: 42ch; font-size: var(--t-lead); color: var(--ink-soft); }
+ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 24px 14px; margin-top: 12px; }
+.open { display: grid; width: 100%; text-align: left; line-height: 1.3; }
+.frame { position: relative; aspect-ratio: 1; margin-bottom: 10px; background: #1e1e1e; overflow: hidden; }
+.frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.open b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open > span:last-child { font-size: 0.8125rem; color: var(--ink-soft); }
+.more { min-height: 44px; font-size: var(--t-small); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+p { color: var(--ink-soft); }
+.act { min-height: 52px; border-radius: var(--r-control); background: var(--ground); font-weight: 650; }
+.act.bad { color: var(--bad); }
+</style>

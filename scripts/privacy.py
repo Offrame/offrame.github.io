@@ -4,8 +4,8 @@
     python3 scripts/privacy.py
 
 Opens the page as it is published, edits a photo that carries a place and a phone model, and checks that
-nothing asks for anything outside, that an attempt to leave is stopped, that the photo comes out clean and
-that all of it also works with no connection.
+nothing asks for anything outside, that what is kept cannot be read, that an attempt to leave is stopped, that
+the photo comes out clean and that all of it also works with no connection.
 """
 import base64
 import io
@@ -81,16 +81,30 @@ def make_photo() -> str:
 
 
 def edit_photo(oPage, sPhoto: str) -> bytes:
-    oPage.locator('input[type=file]').first.set_input_files(sPhoto)
-    oPage.get_by_role('button', name=re.compile('(Empezar|Repetir) la prueba')).click()
-    oImage = oPage.locator('figure img')
-    expect(oImage).to_be_visible(timeout=120_000)
-    # The report only comes back when nothing is running
-    expect(oPage.locator('pre')).to_be_visible(timeout=300_000)
-    return base64.b64decode(oPage.evaluate("""async () => {
-      const oBlob = await (await fetch(document.querySelector('figure img').src)).blob()
-      return new Promise((fnDone) => { const oReader = new FileReader(); oReader.onload = () => fnDone(oReader.result.split(',')[1]); oReader.readAsDataURL(oBlob) })
-    }"""))
+    oPage.get_by_label('Foto: abrir una foto').set_input_files(sPhoto)
+    oPage.get_by_role('slider', name='Exposición').fill('30')
+    oPage.get_by_role('button', name='Exportar').click()
+    oSave = oPage.get_by_role('button', name='Guardar JPG')
+    expect(oSave).to_be_enabled(timeout=120_000)
+    with oPage.expect_download() as oWait:
+        oSave.click()
+    oPage.get_by_role('button', name='Guardar y volver al menú').click()
+    return Path(oWait.value.path()).read_bytes()
+
+
+# Everything that is kept in the device, as it is kept
+KEPT = """async () => {
+  const oBase = await new Promise((fnDone) => { const o = indexedDB.open('offrame'); o.onsuccess = () => fnDone(o.result) })
+  let sAll = ''
+  for (const s of ['cards', 'projects', 'pictures']) {
+    const aKept = await new Promise((fnDone) => { const o = oBase.transaction(s).objectStore(s).getAll(); o.onsuccess = () => fnDone(o.result) })
+    for (const o of aKept) sAll += s + new TextDecoder('latin1').decode(o.data)
+  }
+  const oKey = await new Promise((fnDone) => { const o = oBase.transaction('keys').objectStore('keys').get('main'); o.onsuccess = () => fnDone(o.result) })
+  const bKeyOut = await crypto.subtle.exportKey('raw', oKey.key).then(() => true, () => false)
+  oBase.close()
+  return { all: sAll + JSON.stringify({ ...localStorage }), keyOut: bKeyOut }
+}"""
 
 
 with sync_playwright() as p:
@@ -105,9 +119,17 @@ with sync_playwright() as p:
     sPhoto = make_photo()
 
     aOut = edit_photo(oPage, sPhoto)
-    assert not Image.open(io.BytesIO(aOut)).getexif() and PHONE.encode() not in aOut, 'The photo still says where or with what it was taken'
+    oExif = Image.open(io.BytesIO(aOut)).getexif()
+    assert not oExif.get_ifd(0x8825) and 0x0110 not in oExif and PHONE.encode() not in aOut, 'The photo still says where or with what it was taken'
     assert not outside(), outside()
     print('Edits and exports without asking for anything outside, and the photo comes out clean')
+
+    mKept = oPage.evaluate(KEPT)
+    assert all(s in mKept['all'] for s in ('cards', 'projects', 'pictures')), 'Nothing was kept'
+    assert not mKept['keyOut'], 'The key can be taken out'
+    for sClue in (PHONE, 'JFIF', 'Exif', 'data:image', 'foto', 'layers', 'exposure'):
+        assert sClue not in mKept['all'], f'What is kept can be read: {sClue}'
+    print('What is kept in the device cannot be read')
 
     oTrap = Trap()
     urllib.request.urlopen(OUT + 'hola').read()

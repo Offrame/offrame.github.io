@@ -1,0 +1,92 @@
+"""The drawing engine against what the browser itself paints.
+
+    npx vite --port 4176 &
+    python3 scripts/engine.py
+"""
+from playwright.sync_api import sync_playwright
+
+ENGINE = """async () => {
+  const { exportPhoto, composePhoto } = await import('/src/engine/export-photo.ts')
+  const { Renderer } = await import('/src/engine/renderer.ts')
+  const { BLENDS, PLAIN, WHOLE } = await import('/src/engine/recipe.ts')
+  const { maskSheet } = await import('/src/engine/mask.ts')
+  const W = 2600, H = 2300
+  // Noise shows any seam, shift or resampling between pieces
+  const noise = (iSeed, alpha = () => 255) => {
+    const oCanvas = new OffscreenCanvas(W, H), oPen = oCanvas.getContext('2d'), oData = oPen.createImageData(W, H)
+    let n = iSeed
+    for (let i = 0; i < oData.data.length; i += 4) {
+      n = (n * 1103515245 + 12345) & 0x7fffffff
+      oData.data[i] = n & 255; oData.data[i + 1] = (n >> 8) & 255; oData.data[i + 2] = (n >> 16) & 255
+      oData.data[i + 3] = alpha((i / 4) % W, Math.floor(i / 4 / W))
+    }
+    oPen.putImageData(oData, 0, 0)
+    return oCanvas
+  }
+  // Soft colours, to compare what is turned: two ways of reading between pixels agree on them
+  const clouds = (iHue) => {
+    const oCanvas = new OffscreenCanvas(1400, 1000), oPen = oCanvas.getContext('2d')
+    for (const [x, y, s] of [[0, 0, 'hsl(' + iHue + ' 80% 60%)'], [1400, 200, 'hsl(' + (iHue + 120) + ' 70% 45%)'], [600, 1000, 'hsl(' + (iHue + 240) + ' 75% 55%)']]) {
+      const oFade = oPen.createRadialGradient(x, y, 0, x, y, 1300); oFade.addColorStop(0, s); oFade.addColorStop(1, 'transparent'); oPen.fillStyle = oFade; oPen.fillRect(0, 0, 1400, 1000)
+    }
+    oPen.globalCompositeOperation = 'destination-over'; oPen.fillStyle = '#556'; oPen.fillRect(0, 0, 1400, 1000)
+    return oCanvas
+  }
+  const oBack = noise(7), oFront = noise(99, (x, y) => (x < W / 2 ? 0 : y < H / 2 ? 255 : 120)), oThin = noise(31, (x) => (x < 900 ? 0 : x < 1800 ? 90 : 255))
+  const pixels = (oCanvas) => oCanvas.getContext('2d').getImageData(0, 0, W, H).data
+  const read = async (oBlob) => { const oPic = await createImageBitmap(oBlob), oPen = new OffscreenCanvas(W, H).getContext('2d'); oPen.drawImage(oPic, 0, 0); return oPen.getImageData(0, 0, W, H).data }
+  // Compared as they are seen: what is almost see-through counts little
+  const worst = (a, b) => { let iMax = 0; for (let i = 0; i < a.length; i += 4) { iMax = Math.max(iMax, Math.abs(a[i + 3] - b[i + 3])); for (let c = 0; c < 3; c++) iMax = Math.max(iMax, Math.abs(a[i + c] * a[i + 3] - b[i + c] * b[i + 3]) / 255) } return Math.round(iMax) }
+  // Dividing by almost nothing turns one unit of rounding into many: these two are judged as a whole
+  const DIVIDE = ['color-dodge', 'color-burn']
+  const mean = (a, b) => { let fSum = 0; for (let i = 0; i < a.length; i++) fSum += Math.abs(a[i] - b[i]); return Number((fSum / a.length).toFixed(3)) }
+  const oRenderer = new Renderer(), oOut = { w: W, h: H, type: 'image/png' }, mResult = {}
+  const layer = (oCanvas, oLook = {}) => ({ open: () => createImageBitmap(oCanvas), look: { box: WHOLE, opacity: 1, blend: 'normal', recipe: PLAIN, ...oLook } })
+  const make = async (...aLayers) => read(await exportPhoto(oRenderer, aLayers, oOut))
+  mResult.same = worst(await make(layer(oBack)), pixels(oBack))
+  mResult.transparent = worst(await make(layer(oThin)), pixels(oThin))
+  for (const [sName, oUnder] of [['', oBack], [' on glass', oThin]])
+    for (const sBlend of BLENDS) {
+      const oRef = new OffscreenCanvas(W, H).getContext('2d')
+      oRef.drawImage(oUnder, 0, 0); oRef.globalAlpha = 0.7; oRef.globalCompositeOperation = sBlend === 'normal' ? 'source-over' : sBlend; oRef.drawImage(oFront, 0, 0)
+      mResult[sBlend + sName] = (DIVIDE.includes(sBlend) ? mean : worst)(await make(layer(oUnder), layer(oFront, { blend: sBlend, opacity: 0.7 })), oRef.getImageData(0, 0, W, H).data)
+    }
+  // Turned, turned over and crossing the seams between pieces
+  const oBase = new OffscreenCanvas(W, H); oBase.getContext('2d').fillStyle = '#808890'; oBase.getContext('2d').fillRect(0, 0, W, H)
+  for (const [sName, fTurn, bFlip, fWide] of [['turned', 0.6, false, 1700], ['turned and flipped', -2.2, true, 1500], ['enlarged', 0.2, false, 4200], ['shrunk', 1.1, false, 420]]) {
+    const oPicture = clouds(30), fHigh = (fWide * 1000) / 1400, oRef = new OffscreenCanvas(W, H).getContext('2d')
+    oRef.drawImage(oBase, 0, 0); oRef.imageSmoothingQuality = 'high'; oRef.translate(1900, 1100); oRef.rotate(fTurn); oRef.scale(bFlip ? -1 : 1, 1); oRef.drawImage(oPicture, -fWide / 2, -fHigh / 2, fWide, fHigh)
+    const aMade = await make(layer(oBase), layer(oPicture, { box: { x: (1900 - fWide / 2) / W, y: (1100 - fHigh / 2) / H, w: fWide / W, h: fHigh / H }, turn: fTurn, flipX: bFlip }))
+    const aRef = oRef.getImageData(0, 0, W, H).data
+    mResult[sName] = mean(aMade, aRef)
+    // Seams would show as a line of big differences away from the edge of the layer
+    let iOff = 0; for (let i = 0; i < aRef.length; i += 4) if (Math.abs(aMade[i] - aRef[i]) > 12) iOff++
+    mResult[sName + ', pixels off'] = iOff
+  }
+  // A mask that hides the left half hides exactly that, and an inverted one the other half
+  const oMask = { from: 'all', strokes: [{ points: [0.25, -0.5, 0.25, 1.5], size: 0.5, soft: 0, shows: false }], inverse: false }
+  const masked = async (bInverse) => make({ ...layer(oBack), mask: { paint: (i) => maskSheet(oMask, W / H, i), inverse: bInverse } })
+  const at = (a, x, y) => a[(y * W + x) * 4 + 3]
+  const aLeft = await masked(false), aRight = await masked(true)
+  mResult.mask = [at(aLeft, 400, 1200), at(aLeft, 2200, 1200), at(aRight, 400, 1200), at(aRight, 2200, 1200)].join()
+  // An adjustment changes what is under it and nothing where there is nothing
+  const aTuned = await make(layer(oThin), { look: { box: WHOLE, opacity: 1, blend: 'normal', recipe: { ...PLAIN, saturation: -100 } } })
+  let bGrey = true; for (let i = 0; i < aTuned.length; i += 40) if (aTuned[i + 3] === 255 && Math.abs(aTuned[i] - aTuned[i + 2]) > 1) bGrey = false
+  mResult.adjustment = bGrey && at(aTuned, 100, 100) === 0
+  oRenderer.dispose()
+  return mResult
+}"""
+
+with sync_playwright() as p:
+    oBrowser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
+    oPage = oBrowser.new_page()
+    oPage.goto('http://localhost:4176/')
+    mFound = oPage.evaluate(ENGINE)
+    for sName, oValue in mFound.items():
+        print(f'{sName}: {oValue}')
+    assert mFound.pop('mask') == '0,255,255,0'
+    assert mFound.pop('adjustment') is True
+    for sName, fValue in mFound.items():
+        assert fValue <= (20 if sName.endswith('pixels off') else 0.5 if 'turned' in sName or 'color-' in sName or sName in ('enlarged', 'shrunk') else 3), (sName, fValue)
+    oBrowser.close()
+print('OK')

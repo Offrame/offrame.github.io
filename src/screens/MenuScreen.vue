@@ -1,0 +1,162 @@
+<script setup lang="ts">
+import { onMounted, ref, shallowRef } from 'vue'
+import alba from '../assets/menu/alba.webp'
+import front from '../assets/menu/cumbre-fg.webp'
+import peak from '../assets/menu/cumbre.webp'
+import moon from '../assets/menu/luna.webp'
+import mist from '../assets/menu/niebla.webp'
+import snow from '../assets/menu/nieve.webp'
+import night from '../assets/menu/noche.webp'
+import { APP_NAME } from '../config'
+import { network } from '../lib/network'
+import { acceptVersion, version } from '../lib/version'
+import { listProjects, type Card } from '../project/session'
+import Icon from '../ui/Icon.vue'
+
+const { opening } = defineProps<{ opening: boolean }>()
+const emit = defineEmits<{ photo: [File]; open: [string]; go: ['projects' | 'privacy'] }>()
+
+const LATER = {
+  collage: 'Collage: fotos y vídeos en plantillas, con huecos que se estiran. Es lo siguiente después del editor de fotos.',
+  templates: 'Plantillas: guardar cualquier diseño tuyo y reutilizarlo cambiando las fotos.',
+  video: 'Vídeo: cortes, texto animado y música sacada de otros vídeos tuyos. Llega cuando foto y collage estén terminados.',
+  smart: 'Herramientas con IA: recortar con un toque y retoque facial, dentro del móvil y sin conexión.',
+}
+const sHint = ref<keyof typeof LATER | ''>('')
+const aProjects = shallowRef<Card[]>([])
+const bLate = ref(false)
+
+onMounted(async () => (aProjects.value = await listProjects().catch(() => [])))
+function choose(oEvent: Event): void {
+  const oInput = oEvent.target as HTMLInputElement
+  const oFile = oInput.files?.[0]
+  if (oFile) emit('photo', oFile)
+  oInput.value = ''
+}
+function drop(oEvent: DragEvent): void {
+  const oFile = [...(oEvent.dataTransfer?.files ?? [])].find((oOne) => oOne.type.startsWith('image/'))
+  if (oFile) emit('photo', oFile)
+}
+</script>
+
+<template>
+  <main @drop.prevent="drop">
+    <header>
+      <h1>{{ APP_NAME }}</h1>
+      <button type="button" class="net" :class="{ leak: network.outside }" :aria-label="`Privacidad y ajustes. Conexiones a otros sitios: ${network.outside}`" @click="emit('go', 'privacy')">
+        <Icon :name="network.outside ? 'alert' : 'shield'" :size="20" />{{ network.outside === 1 ? '1 conexión' : `${network.outside} conexiones` }}
+      </button>
+    </header>
+
+    <section v-if="version.offer && !bLate" class="offer" aria-label="Versión nueva">
+      <h2>Hay una versión nueva: {{ version.offer.name }}</h2>
+      <ul><li v-for="sWhat in version.offer.what" :key="sWhat">{{ sWhat }}</li></ul>
+      <div><button type="button" class="yes" :disabled="version.busy" @click="acceptVersion">{{ version.busy ? 'Actualizando…' : 'Actualizar' }}</button><button type="button" @click="bLate = true">Ahora no</button></div>
+    </section>
+
+    <div class="wide">
+      <label class="photo" :class="{ busy: opening }">
+        <input class="only-read" type="file" accept="image/*" aria-label="Foto: abrir una foto" :disabled="opening" @change="choose" />
+        <span class="pile" aria-hidden="true">
+          <img :src="peak" alt="" /><img :src="front" alt="" /><span><img :src="moon" alt="" /></span><span class="word">Cumbre</span>
+        </span>
+        <span class="say"><b>Foto</b><span>{{ opening ? 'Abriendo la foto…' : 'Ajustar, capas y máscaras' }}</span></span>
+      </label>
+
+      <button type="button" class="collage" :aria-pressed="sHint === 'collage'" aria-label="Collage, todavía no disponible" @click="sHint = 'collage'">
+        <span class="say"><b>Collage</b><span><Icon name="locked" :size="15" :weight="2.2" />Todavía no</span></span>
+        <span class="frames" aria-hidden="true">
+          <img :src="mist" alt="" /><img :src="alba" alt="" /><img :src="night" alt="" /><img :src="snow" alt="" />
+        </span>
+      </button>
+
+      <div class="pair">
+        <button type="button" @click="emit('go', 'projects')">
+          <img v-if="aProjects[0]?.thumb" :src="aProjects[0].thumb" alt="" /><Icon v-else name="layers" :size="26" />
+          <span>Proyectos<small v-if="aProjects.length">{{ aProjects.length === 1 ? '1 guardado' : `${aProjects.length} guardados` }}</small></span>
+        </button>
+        <button type="button" class="shut" :aria-pressed="sHint === 'templates'" aria-label="Plantillas, todavía no disponible" @click="sHint = 'templates'"><Icon name="grid" :size="26" /><span>Plantillas<small>Todavía no</small></span></button>
+      </div>
+    </div>
+
+    <section class="later">
+      <h2>Más adelante</h2>
+      <div class="pair">
+        <button type="button" class="shut" :aria-pressed="sHint === 'video'" @click="sHint = 'video'"><Icon name="locked" :size="18" :weight="2.2" /><span>Vídeo</span></button>
+        <button type="button" class="shut" :aria-pressed="sHint === 'smart'" @click="sHint = 'smart'"><Icon name="locked" :size="18" :weight="2.2" /><span>Herramientas con IA</span></button>
+      </div>
+      <p aria-live="polite">{{ sHint ? LATER[sHint] : 'Toca cualquiera de las que tienen candado para ver qué será.' }}</p>
+    </section>
+
+    <footer>Tus fotos se quedan en tu dispositivo. Lo que hagas con ellas es cosa tuya. <button type="button" @click="emit('go', 'privacy')">Leer condiciones</button></footer>
+  </main>
+</template>
+
+<style scoped>
+main { display: flex; flex-direction: column; gap: 12px; max-width: 560px; min-height: 100dvh; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 4px) var(--edge) calc(env(safe-area-inset-bottom) + 16px); }
+header { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+h1 { font-size: 1.375rem; font-weight: 700; font-stretch: 112%; letter-spacing: -0.01em; }
+.net { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px 0 12px; font-size: var(--t-small); font-weight: 500; font-variant-numeric: tabular-nums; }
+.leak { color: var(--bad); font-weight: 700; }
+.offer { padding: 14px 16px; border-radius: var(--r-panel); background: var(--ink); color: #fff; }
+.offer h2 { font-size: var(--t-body); font-weight: 700; }
+.offer li { margin-top: 4px; padding-left: 14px; font-size: var(--t-small); color: #dcdcdc; text-indent: -14px; }
+.offer li::before { content: '+'; display: inline-block; width: 14px; text-indent: 0; }
+.offer div { display: flex; gap: 8px; margin-top: 10px; }
+.offer button { min-height: 44px; padding: 0 16px; border-radius: var(--r-control); font-weight: 650; }
+.yes { background: var(--accent); color: var(--accent-ink); }
+.wide { display: grid; gap: 12px; }
+
+.photo { position: relative; display: block; height: 290px; border-radius: var(--r-panel); background: #1c1c1c; color: #fff; overflow: hidden; cursor: pointer; }
+.photo:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+.photo .say { position: absolute; left: 18px; bottom: 16px; display: grid; gap: 8px; }
+.photo b { font-size: 2.5rem; font-weight: 750; font-stretch: 115%; letter-spacing: -0.03em; line-height: 1; }
+.photo .say span { width: 128px; font-size: var(--t-small); line-height: 1.3; color: #d6d6d6; }
+.pile { position: absolute; left: 47%; top: 74px; width: 156px; height: 208px; transform-style: preserve-3d; transform: rotateX(56deg) rotateZ(-36deg); }
+.pile > * { position: absolute; inset: 0; width: 156px; height: 208px; transition: transform var(--slow) var(--ease); }
+.pile > :nth-child(1) { transform: translateZ(-46px); }
+.pile > :nth-child(2) { transform: translateZ(14px); outline: 1px solid rgb(255 255 255 / 0.4); }
+.pile > :nth-child(3) { transform: translateZ(66px); outline: 1px solid rgb(255 255 255 / 0.4); }
+.pile > :nth-child(4) { transform: translateZ(118px); outline: 1px solid rgb(255 255 255 / 0.4); }
+.pile > :nth-child(3) img { position: absolute; left: 16px; top: 18px; width: 50px; height: 50px; }
+.word { display: grid; place-items: center; font-size: 38px; font-weight: 800; letter-spacing: -0.03em; }
+/* Opening a photo brings the layers together */
+.busy .pile > * { transform: translateZ(0); }
+
+.collage { display: flex; height: 148px; border-radius: var(--r-panel); background: var(--well); overflow: hidden; text-align: left; }
+.collage .say { flex: 1; align-self: flex-end; display: grid; gap: 8px; padding: 0 12px 16px 18px; }
+.collage b { font-size: 1.75rem; font-weight: 750; font-stretch: 112%; letter-spacing: -0.02em; line-height: 1; }
+.collage .say span { display: flex; align-items: center; gap: 6px; font-size: var(--t-small); color: var(--ink-soft); }
+.frames { display: grid; grid-template: 84px 1fr / 118px 75px; gap: 5px; width: 214px; padding: 8px; opacity: 0.6; }
+.frames img { width: 100%; height: 100%; object-fit: cover; }
+.frames img:nth-child(2) { height: 48px; }
+.frames img:nth-child(4) { margin-top: -36px; height: calc(100% + 36px); }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pair button { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 8px 16px; border-radius: var(--r-panel); background: var(--paper); font-weight: 650; line-height: 1.2; text-align: left; }
+.pair img { flex: none; width: 40px; height: 48px; margin-left: -6px; object-fit: cover; }
+small { display: block; margin-top: 2px; font-size: 0.8125rem; font-weight: 400; color: var(--ink-soft); }
+.pair .shut { background: var(--well); }
+.shut[aria-pressed='true'], .collage[aria-pressed='true'] { background: #bdbdbd; }
+.later { display: grid; gap: 8px; margin-top: 4px; }
+.later h2 { font-size: 0.9375rem; font-weight: 650; }
+.later .pair button { min-height: 56px; font-size: 0.9375rem; }
+.later p { min-height: 3.9em; font-size: var(--t-small); color: #3d3d3d; }
+footer { margin-top: auto; font-size: 0.8125rem; color: var(--ink-soft); }
+footer button { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) {
+  .photo:hover .pile > :nth-child(1) { transform: translateZ(-60px); }
+  .photo:hover .pile > :nth-child(3) { transform: translateZ(80px); }
+  .photo:hover .pile > :nth-child(4) { transform: translateZ(146px); }
+}
+@media (min-width: 1000px) {
+  main { max-width: 1080px; padding-top: 24px; }
+  .wide { grid-template-columns: 1.25fr 1fr; grid-template-rows: 1fr auto; }
+  .photo { grid-row: 1 / 3; height: 440px; }
+  .pile { left: 50%; top: 110px; zoom: 1.3; }
+  .photo b { font-size: 3.5rem; }
+  .collage { height: auto; }
+  .frames { align-self: center; zoom: 1.35; }
+  .later { max-width: 620px; }
+}
+</style>

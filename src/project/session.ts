@@ -1,0 +1,154 @@
+/* An open project: its document, what was done to it and the work of keeping it safe. Nothing has to be saved
+   by hand: iOS may close the page at any moment without asking. */
+
+import { computed, ref, shallowRef } from 'vue'
+import { History, type PackedHistory } from './history'
+import { findLayer, newDoc, newId, picturesOf, type Doc, type Layer } from './model'
+import type { FreshPicture } from './photos'
+import { allCards, dropPictures, getPicture, getProject, pictureIds, putPicture, putProject } from './vault'
+
+export interface Card {
+  id: string
+  name: string
+  created: number
+  changed: number
+  w: number
+  h: number
+  layers: number
+  thumb: string
+}
+interface SavedProject {
+  version: 1
+  name: string
+  created: number
+  selected?: string
+  history: PackedHistory
+}
+const SAVE_AFTER = 500
+
+export class Session {
+  readonly doc = shallowRef<Doc>({ w: 1, h: 1, layers: [] })
+  readonly name = ref('')
+  readonly selected = ref('')
+  readonly state = ref<'saved' | 'saving' | 'failed'>('saved')
+  /** Why it could not be kept, in the words of the browser. */
+  readonly why = ref('')
+  readonly canUndo = ref(false)
+  readonly canRedo = ref(false)
+  readonly layer = computed<Layer | undefined>(() => findLayer(this.doc.value, this.selected.value))
+  /** Gives the small picture of the list. Whoever draws the project provides it. */
+  snap: (() => string) | null = null
+  private oHistory: History
+  private sThumb: string
+  private iTimer = 0
+  private oSaving: Promise<void> = Promise.resolve()
+
+  private constructor(readonly id: string, sName: string, private iCreated: number, oHistory: History, sSelected?: string, sThumb = '') {
+    this.name.value = sName
+    this.oHistory = oHistory
+    this.sThumb = sThumb
+    this.show()
+    this.selected.value = sSelected && findLayer(this.doc.value, sSelected) ? sSelected : (this.doc.value.layers[0]?.id ?? '')
+  }
+
+  static start(sId: string, sName: string, oPicture: FreshPicture): Session {
+    // Without this, the browser may make room by deleting what is not used often
+    void navigator.storage?.persist?.()
+    const oDoc = newDoc(oPicture.id, oPicture.note.w, oPicture.note.h)
+    const oSession = new Session(sId, sName, Date.now(), new History([{ doc: oDoc, label: 'Abrir la foto' }]))
+    oSession.saveSoon()
+    return oSession
+  }
+  static async open(sId: string): Promise<Session> {
+    const oSaved = await getProject<SavedProject>(sId)
+    if (!oSaved) throw new Error('Este proyecto ya no está en el dispositivo.')
+    const oHistory = History.unpack(oSaved.history)
+    const oCard = (await allCards<Card>()).find((oOne) => oOne.id === sId)
+    // Photos that were added and then undone, once nothing leads back to them
+    const aUsed = picturesOf(oHistory.docs)
+    const aLeft = (await pictureIds(sId)).filter((sPicture) => !aUsed.has(sPicture))
+    if (aLeft.length) void dropPictures(aLeft)
+    return new Session(sId, oSaved.name, oSaved.created, oHistory, oSaved.selected, oCard?.thumb)
+  }
+
+  edit(oDoc: Doc, sLabel: string, sJoin = ''): void {
+    if (oDoc === this.doc.value) return
+    this.oHistory.add(oDoc, sLabel, sJoin)
+    this.show()
+    this.saveSoon()
+  }
+  settle(): void {
+    this.oHistory.settle()
+  }
+  undo(): string | null {
+    return this.step(this.oHistory.undo())
+  }
+  redo(): string | null {
+    return this.step(this.oHistory.redo())
+  }
+  rename(sName: string): void {
+    if (!sName.trim()) return
+    this.name.value = sName.trim().slice(0, 60)
+    this.saveSoon()
+  }
+  private step(sLabel: string | null): string | null {
+    if (sLabel === null) return null
+    this.show()
+    if (!this.layer.value) this.selected.value = this.doc.value.layers.at(-1)?.id ?? ''
+    this.saveSoon()
+    return sLabel
+  }
+  private show(): void {
+    this.doc.value = this.oHistory.now
+    this.canUndo.value = this.oHistory.canUndo
+    this.canRedo.value = this.oHistory.canRedo
+  }
+
+  saveSoon(): void {
+    this.state.value = 'saving'
+    clearTimeout(this.iTimer)
+    this.iTimer = window.setTimeout(() => void this.save(), SAVE_AFTER)
+  }
+  /** One at a time and in order; the last one always wins. */
+  save(): Promise<void> {
+    clearTimeout(this.iTimer)
+    this.iTimer = 0
+    return (this.oSaving = this.oSaving.then(async () => {
+      const { w, h, layers: aLayers } = this.doc.value
+      this.sThumb = this.snap?.() || this.sThumb
+      const oBody: SavedProject = { version: 1, name: this.name.value, created: this.iCreated, selected: this.selected.value, history: this.oHistory.pack() }
+      const oCard: Card = { id: this.id, name: this.name.value, created: this.iCreated, changed: Date.now(), w, h, layers: aLayers.length, thumb: this.sThumb }
+      try {
+        await putProject(this.id, oBody, oCard)
+        if (!this.iTimer) this.state.value = 'saved'
+      } catch (oError) {
+        this.why.value = oError instanceof Error ? oError.message || oError.name : String(oError)
+        this.state.value = 'failed'
+      }
+    }))
+  }
+  /** Before the app goes to the background, or the project is left. */
+  async flush(): Promise<void> {
+    if (this.iTimer || this.state.value === 'failed') await this.save()
+    else await this.oSaving
+  }
+}
+
+export const listProjects = async (): Promise<Card[]> => (await allCards<Card>()).sort((oOne, oOther) => oOther.changed - oOne.changed)
+
+/** A project of its own, with its own copies of the photos: deleting one never touches the other. */
+export async function copyProject(oCard: Card): Promise<void> {
+  const oSaved = await getProject<SavedProject>(oCard.id)
+  if (!oSaved) throw new Error('Este proyecto ya no está en el dispositivo.')
+  const sId = newId()
+  const mNames = new Map<string, string>()
+  for (const sPicture of await pictureIds(oCard.id)) {
+    const oKept = await getPicture(sPicture)
+    if (!oKept) continue
+    mNames.set(sPicture, newId())
+    await putPicture(mNames.get(sPicture)!, sId, oKept.note, oKept.bytes.slice().buffer)
+  }
+  const sName = `${oCard.name} copia`
+  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => (oLayer.kind === 'photo' ? { ...oLayer, picture: mNames.get(oLayer.picture) ?? oLayer.picture } : oLayer)) }
+  await putProject(sId, { ...oSaved, name: sName, created: Date.now(), history: oHistory }, { ...oCard, id: sId, name: sName, created: Date.now(), changed: Date.now() })
+}

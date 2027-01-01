@@ -1,36 +1,31 @@
 # Offrame
 
-Editor de fotos y vídeos con capas: lo que editas se queda fuera de cuadro. Todo ocurre en el dispositivo: no hay cuenta, ni servidor, ni estadísticas de uso.
+Editor de fotos con capas que funciona sin conexión y no envía nada a ningún sitio. https://offrame.github.io
 
-Ahora mismo contiene la **fase 0**, una página que mide cuánto aguanta un iPhone: una foto de 48 MP, diez capas, un vídeo
-4K y un collage de cuatro vídeos. Al terminar da un informe que solo lleva cifras.
-
-## Puesta en marcha
-
-1. **Pages:** *Settings → Pages → Source: GitHub Actions*. Cada cambio en `main` se publica solo.
-2. En el iPhone: abre la dirección en Safari y *Añadir a pantalla de inicio*.
-
-## Desarrollo
-
-```bash
-npm install
-npm run dev        # http://localhost:5173/
-npm test           # tests unitarios
-npm run build      # comprobación de tipos + build
-
-# Lo que impide publicar una versión que intente conectarse a otro sitio
-npx vite preview --port 4175 & python3 scripts/privacy.py
-
-# Recorrido completo en Chrome (Python + Playwright), con una foto y un vídeo cualquiera
-npx vite preview --port 4175 &
-npx vite --port 4176 &
-python3 scripts/e2e.py foto.jpg video.mp4
-```
-
-El nombre de la app está en `src/config.ts` y la dirección sale sola del nombre del repositorio.
+## Cómo está hecho
 
 | Carpeta | Qué hay |
 | --- | --- |
-| `src/engine` | El motor: capas, ajustes, exportación por piezas y vídeo. No sabe nada de la interfaz |
-| `src/lab` | Las cinco pruebas y el informe |
-| `src/design` | Colores, medidas y tipografía |
+| `src/engine` | El motor de dibujo (WebGL2), las máscaras y la exportación a tamaño completo |
+| `src/project` | Qué es un proyecto, su historial y cómo se guarda cifrado |
+| `src/editor` | El escenario con los gestos, los paneles y la vista de capas separadas |
+| `src/screens` | Menú, proyectos, editor, privacidad y prueba del dispositivo |
+| `src/sw.ts` | Lo que permite abrirla sin conexión y que una versión nueva espere permiso |
+| `src/changes.ts` | Lo que trae cada versión: es lo que se lee antes de aceptarla |
+
+## Desarrollo
+
+```sh
+npm install
+npm run dev
+npm test
+```
+
+## Antes de publicar
+
+GitHub Actions no publica si falla alguna de estas pruebas:
+
+- `scripts/privacy.py`: nada sale, lo guardado no se puede leer y las fotos salen sin lugar ni modelo de móvil.
+- `scripts/versions.py`: una versión nueva no entra sin permiso.
+- `scripts/engine.py`: las mezclas, los giros y las máscaras coinciden con lo que dibuja el navegador.
+- `scripts/journey.py foto.jpg`: el recorrido completo de una persona con una foto.

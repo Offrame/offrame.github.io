@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import AdjustPanel from '../editor/AdjustPanel.vue'
+import { canMove, setDesk, TOOLS, type ToolId } from '../editor/desk'
+import ExportSheet from '../editor/ExportSheet.vue'
+import LayerPanel from '../editor/LayerPanel.vue'
+import LayerStack from '../editor/LayerStack.vue'
+import Stage from '../editor/Stage.vue'
+import { addLayer, aspectOf, changeLayer, copyOf, freeName, newId, photoLayer, placeInside, removeLayer } from '../project/model'
+import { takePhoto } from '../project/photos'
+import type { Session } from '../project/session'
+import Icon from '../ui/Icon.vue'
+import IconButton from '../ui/IconButton.vue'
+import { say, sayError } from '../ui/notice'
+
+const { session: oSession } = defineProps<{ session: Session }>()
+const emit = defineEmits<{ leave: [] }>()
+const { desk: oDesk, preview: oPreview } = setDesk(oSession)
+
+const oStage = useTemplateRef('stage')
+const bOriginal = ref(false)
+const bExport = ref(false)
+const bDropping = ref(false)
+// The graphics chip may be taken away while the app is in the background: a new stage asks for it again
+const iLife = ref(0)
+
+const oTool = computed(() => TOOLS.find(({ id: sId }) => sId === oDesk.tool)!)
+function choose(sTool: ToolId): void {
+  oDesk.tool = sTool
+  oDesk.layerView = 'list'
+  oDesk.apart = false
+}
+
+async function addPhotos(aFiles: File[]): Promise<void> {
+  for (const oFile of aFiles) {
+    try {
+      const oPicture = await takePhoto(oFile, newId(), oSession.id)
+      oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
+      const oDoc = oSession.doc.value
+      const fRatio = oPicture.note.w / oPicture.note.h
+      const oLayer = photoLayer(freeName(oDoc, 'Foto'), oPicture.id, fRatio, placeInside(fRatio, aspectOf(oDoc)))
+      oSession.edit(addLayer(oDoc, oLayer), 'Añadir una foto')
+      oSession.selected.value = oLayer.id
+      choose('layers')
+    } catch (oError) {
+      sayError(oError)
+    }
+  }
+}
+function dropFiles(oEvent: DragEvent): void {
+  bDropping.value = false
+  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter((oFile) => oFile.type.startsWith('image/'))
+  if (aFiles.length) void addPhotos(aFiles)
+}
+
+const undo = (): void => void (oSession.undo() ?? say('No hay nada que deshacer'))
+const redo = (): void => void (oSession.redo() ?? say('No hay nada que rehacer'))
+async function leave(): Promise<void> {
+  await oSession.flush()
+  emit('leave')
+}
+
+function key(oEvent: KeyboardEvent): void {
+  if ((oEvent.target as HTMLElement).matches('input[type=text]') || bExport.value) return
+  const sKey = oEvent.key.toLowerCase()
+  const bCommand = oEvent.ctrlKey || oEvent.metaKey
+  const oLayer = oSession.layer.value
+  const oDoc = oSession.doc.value
+  const run = (act: () => void): void => {
+    oEvent.preventDefault()
+    act()
+  }
+  if (bCommand && sKey === 'z') return run(oEvent.shiftKey ? redo : undo)
+  if (bCommand && sKey === 'y') return run(redo)
+  if (bCommand && sKey === 'e') return run(() => (bExport.value = true))
+  if (bCommand && sKey === '0') return run(() => oStage.value?.fit())
+  if (bCommand && (sKey === '+' || sKey === '=')) return run(() => oStage.value?.zoomIn())
+  if (bCommand && sKey === '-') return run(() => oStage.value?.zoomOut())
+  if (bCommand && sKey === 'j' && oLayer)
+    return run(() => {
+      const oNew = copyOf(oLayer)
+      oSession.edit(addLayer(oDoc, { ...oNew, name: freeName(oDoc, oNew.name) }, oLayer.id), 'Duplicar la capa')
+      oSession.selected.value = oNew.id
+    })
+  if (bCommand) return
+  if (sKey === 'c') return run(() => (bOriginal.value = true))
+  if (!oLayer || oLayer.locked || !canMove(oDesk)) return
+  if ((sKey === 'delete' || sKey === 'backspace') && oDoc.layers.length > 1) return run(() => oSession.edit(removeLayer(oDoc, oLayer.id), 'Borrar la capa'))
+  const aArrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
+  if (sKey in aArrows && oLayer.kind === 'photo' && !(oEvent.target as HTMLElement).matches('input, [role=tab]'))
+    run(() => {
+      const iStep = oEvent.shiftKey ? 20 : 2
+      oSession.edit(changeLayer(oDoc, oLayer.id, { place: { ...oLayer.place, x: oLayer.place.x + (aArrows[sKey][0] * iStep) / oDoc.w, y: oLayer.place.y + (aArrows[sKey][1] * iStep) / oDoc.h } }), 'Mover la capa', `place ${oLayer.id}`)
+    })
+}
+const keyUp = (oEvent: KeyboardEvent): void => {
+  if (oEvent.key.toLowerCase() === 'c') bOriginal.value = false
+  oSession.settle()
+}
+const hide = (): void => {
+  if (document.visibilityState === 'hidden') void oSession.flush()
+}
+const oWide = matchMedia('(min-width: 1000px)')
+const measure = (): void => {
+  oDesk.wide = oWide.matches
+  if (oDesk.wide && oDesk.tool === 'layers') oDesk.tool = 'adjust'
+}
+onMounted(() => {
+  measure()
+  oWide.addEventListener('change', measure)
+  addEventListener('keydown', key)
+  addEventListener('keyup', keyUp)
+  document.addEventListener('visibilitychange', hide)
+  addEventListener('pagehide', hide)
+  oSession.snap = () => (oPreview.value && !oPreview.value.loading ? oPreview.value.snap(420).toDataURL('image/jpeg', 0.75) : '')
+})
+onBeforeUnmount(() => {
+  oSession.snap = null
+  oWide.removeEventListener('change', measure)
+  removeEventListener('keydown', key)
+  removeEventListener('keyup', keyUp)
+  document.removeEventListener('visibilitychange', hide)
+  removeEventListener('pagehide', hide)
+})
+</script>
+
+<template>
+  <main class="editor" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
+    <header>
+      <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
+      <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
+      <IconButton icon="undo" label="Deshacer" :disabled="!oSession.canUndo.value" @click="undo" />
+      <IconButton icon="redo" label="Rehacer" :disabled="!oSession.canRedo.value" @click="redo" />
+      <IconButton icon="compare" label="Mantén pulsado para ver el original" :on="bOriginal" @pointerdown="bOriginal = true" @pointerup="bOriginal = false" @pointerleave="bOriginal = false" @pointercancel="bOriginal = false" @contextmenu.prevent />
+      <button type="button" class="export" @click="bExport = true">Exportar</button>
+    </header>
+
+    <p v-if="oSession.state.value === 'failed'" class="unsaved" role="alert">No se ha podido guardar. Puede que no quede sitio ({{ oSession.why.value }}). <button type="button" @click="oSession.save()">Reintentar</button></p>
+
+    <Stage :key="iLife" ref="stage" :original="bOriginal" @lost="iLife++">
+      <LayerStack v-if="oDesk.apart && oPreview" />
+      <p v-if="bOriginal" class="flag">Original</p>
+      <p v-if="bDropping" class="drop">Suelta aquí para añadirla como capa</p>
+    </Stage>
+
+    <div class="panel">
+      <AdjustPanel v-if="oDesk.tool === 'adjust' || (oDesk.wide && !oTool.later)" />
+      <section v-else-if="oTool.later" class="later" :aria-label="oTool.name">
+        <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>
+        <p>{{ oTool.later }}</p>
+      </section>
+      <LayerPanel v-if="oDesk.wide || oDesk.tool === 'layers'" @photos="addPhotos" />
+    </div>
+
+    <nav aria-label="Herramientas">
+      <button v-for="oOne in TOOLS.filter(({ id }) => !oDesk.wide || id !== 'layers')" :key="oOne.id" type="button" :class="{ shut: oOne.later }" :aria-label="oOne.later ? `${oOne.name}, todavía no disponible` : oOne.name" :aria-pressed="oOne.id === oDesk.tool" @click="choose(oOne.id)">
+        <Icon :name="oOne.icon" :size="23" :weight="oOne.id === oDesk.tool ? 2.3 : 1.7" />
+        <span>{{ oOne.name }}</span>
+      </button>
+    </nav>
+    <ExportSheet v-if="bExport" @close="bExport = false" />
+  </main>
+</template>
+
+<style scoped>
+.editor { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--ground); color: var(--ink); line-height: 1.25; overflow: hidden; }
+header { display: flex; align-items: center; gap: 2px; flex: none; height: 52px; padding: 0 12px 0 6px; }
+.title { display: none; }
+.export { margin-left: auto; height: 40px; padding: 0 18px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-size: 0.9375rem; font-weight: 700; }
+.unsaved { flex: none; padding: 8px var(--edge); background: #5a1f1b; font-size: var(--t-small); }
+.unsaved button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.panel { flex: none; min-height: 132px; }
+.later { display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 132px; padding: 0 var(--edge); }
+.later h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-body); font-weight: 700; }
+.later p { max-width: 46ch; font-size: 0.9375rem; line-height: 1.4; color: var(--ink-soft); }
+nav { display: flex; flex: none; padding: 4px 6px 0; border-top: 1px solid var(--line); }
+nav button { flex: 1; min-width: 0; height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: var(--r-control); color: #c8c8c8; }
+nav span { font-size: 0.75rem; font-stretch: 76%; font-weight: 500; white-space: nowrap; }
+nav .shut { color: #8d8d8d; }
+nav [aria-pressed='true'] { color: #fff; }
+nav [aria-pressed='true'] span { font-weight: 700; }
+.flag { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); font-size: var(--t-small); font-weight: 600; pointer-events: none; }
+.drop { position: absolute; inset: 12px; display: grid; place-items: center; border: 2px dashed var(--accent); background: rgb(30 30 30 / 0.8); font-weight: 650; pointer-events: none; }
+
+@media (min-width: 1000px) {
+  .editor { display: grid; grid-template: auto auto minmax(0, 1fr) / 88px minmax(0, 1fr) 360px; }
+  header { grid-column: 1 / -1; height: 56px; gap: 4px; padding: 0 16px 0 10px; border-bottom: 1px solid var(--line); }
+  .title { display: block; margin: 0 auto 0 4px; color: var(--ink-soft); font-size: var(--t-small); }
+  .title b { margin-right: 8px; color: var(--ink); font-size: var(--t-body); font-weight: 700; }
+  .export { margin-left: 12px; }
+  .unsaved { grid-column: 1 / -1; }
+  nav { grid-area: 3 / 1; flex-direction: column; gap: 2px; padding: 10px 8px; border: 0; border-right: 1px solid var(--line); overflow-y: auto; }
+  nav button { flex: none; height: 64px; }
+  nav span { font-size: 0.8125rem; font-stretch: 86%; }
+  nav [aria-pressed='true'] { background: var(--well); }
+  .stage { grid-area: 3 / 2; }
+  .panel { grid-area: 3 / 3; display: flex; flex-direction: column; gap: 16px; padding: 8px 20px 20px; border-left: 1px solid var(--line); overflow-y: auto; }
+  .panel > * + * { border-top: 1px solid var(--line); padding-top: 8px; }
+  .later { height: auto; min-height: 176px; padding: 0; justify-content: flex-start; padding-top: 12px; }
+}
+</style>

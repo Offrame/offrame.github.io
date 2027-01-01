@@ -16,8 +16,12 @@ export default defineConfig({
     { name: 'app-name', transformIndexHtml: { order: 'pre', handler: (sPage) => sPage.replaceAll('%APP_NAME%', APP_NAME) } },
     vue(),
     VitePWA({
-      // A new version does not take over an open page: it comes in the next time the app is opened
-      registerType: 'prompt',
+      // The keeper is ours, in src/sw.ts: a new version does not come in until the person says so
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      injectRegister: false,
+      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'], rollupFormat: 'iife' },
       includeAssets: ['icons/favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: {
         name: APP_NAME,
@@ -35,7 +39,6 @@ export default defineConfig({
           { src: 'icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], navigateFallback: 'index.html' },
     }),
   ],
   build: { target: 'es2022' },

@@ -1,9 +1,27 @@
 /* Draws layers with the graphics chip. It keeps no picture of its own: whoever asks owns the textures. */
 
-import { BLENDS, strengthsOf, WHOLE, type Box, type Look } from './recipe'
-import { COPY, LAYER, VERTEX } from './shaders'
+import { BLENDS, intoLayer, strengthsOf, WHOLE, type Box, type Look } from './recipe'
+import { LAYER, SHOW, VERTEX } from './shaders'
 
 export type Picture = TexImageSource
+export interface Drawn {
+  /** Without a texture, the layer changes what is under it instead of covering it. */
+  texture?: WebGLTexture
+  look: Look
+  /** The piece of the layer that the texture holds. */
+  part?: Box
+  mask?: { texture: WebGLTexture; inverse: boolean }
+}
+export interface View {
+  /** The piece of the document that the canvas shows. */
+  view?: Box
+  /** Width of the document divided by its height. */
+  aspect?: number
+  /** What was already painted. Without it, it starts from nothing. */
+  backdrop?: Picture
+  /** On the screen of the editor: the stage around, squares behind what is see-through and, if asked, the veil of a mask. */
+  screen?: { stage: [number, number, number]; square: number; veil?: Drawn }
+}
 interface Sheet {
   texture: WebGLTexture
   frame: WebGLFramebuffer
@@ -14,24 +32,29 @@ interface Program {
 }
 
 export class Renderer {
-  readonly canvas: OffscreenCanvas
+  readonly canvas: OffscreenCanvas | HTMLCanvasElement
   readonly gl: WebGL2RenderingContext
   private oLayer: Program
-  private oCopy: Program
+  private oShow: Program
+  private oFull: WebGLTexture
   private aSheets: Sheet[] = []
 
-  constructor(iWide = 1, iHigh = 1) {
-    this.canvas = new OffscreenCanvas(iWide, iHigh)
-    const oGl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'high-performance' })
+  constructor(oCanvas: OffscreenCanvas | HTMLCanvasElement = new OffscreenCanvas(1, 1)) {
+    this.canvas = oCanvas
+    const oGl = oCanvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null
     if (!oGl) throw new Error('Este navegador no deja usar el chip gráfico.')
     this.gl = oGl
     this.oLayer = this.build(LAYER)
-    this.oCopy = this.build(COPY)
+    this.oShow = this.build(SHOW)
     oGl.bindBuffer(oGl.ARRAY_BUFFER, oGl.createBuffer())
     oGl.bufferData(oGl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), oGl.STATIC_DRAW)
     oGl.enableVertexAttribArray(0)
     oGl.vertexAttribPointer(0, 2, oGl.FLOAT, false, 0, 0)
-    this.resize(iWide, iHigh, true)
+    oGl.pixelStorei(oGl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    // What a layer without a mask uses: everything is shown
+    this.oFull = this.blank(0, 0)
+    oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA8, 1, 1, 0, oGl.RGBA, oGl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]))
+    this.resize(oCanvas.width, oCanvas.height, true)
   }
 
   private build(sFragment: string): Program {
@@ -102,16 +125,15 @@ export class Renderer {
     this.gl.deleteTexture(oTexture)
   }
 
-  /** Piles the layers, from back to front, over a backdrop and leaves the result in the canvas.
-      `view` is the piece of the document that the canvas shows. */
-  draw(aLayers: { texture: WebGLTexture; look: Look; part?: Box }[], oView: Box = WHOLE, oBackdrop?: Picture): void {
+  /** Piles the layers, from back to front, and leaves the result in the canvas. */
+  draw(aLayers: Drawn[], { view: oView = WHOLE, aspect: fAspect = 1, backdrop: oBackdrop, screen: oScreen }: View = {}): void {
     const oGl = this.gl
     oGl.viewport(0, 0, this.canvas.width, this.canvas.height)
     let [oFrom, oTo] = this.aSheets
     if (oBackdrop) this.upload(oBackdrop, oFrom.texture)
     else {
       oGl.bindFramebuffer(oGl.FRAMEBUFFER, oFrom.frame)
-      oGl.clearColor(1, 1, 1, 1)
+      oGl.clearColor(0, 0, 0, 0)
       oGl.clear(oGl.COLOR_BUFFER_BIT)
     }
     oGl.useProgram(this.oLayer.program)
@@ -119,15 +141,16 @@ export class Renderer {
     oGl.uniform1i(at('uTurn'), 0)
     oGl.uniform1i(at('uBackdrop'), 0)
     oGl.uniform1i(at('uLayer'), 1)
+    oGl.uniform1i(at('uMask'), 2)
     oGl.uniform4f(at('uView'), oView.x, oView.y, oView.w, oView.h)
-    for (const { texture: oTexture, look: oLook, part: oPart = WHOLE } of aLayers) {
+    for (const oDrawn of aLayers) {
+      const { texture: oTexture, look: oLook, part: oPart = WHOLE } = oDrawn
       const oStrength = strengthsOf(oLook.recipe)
       oGl.bindFramebuffer(oGl.FRAMEBUFFER, oTo.frame)
-      oGl.activeTexture(oGl.TEXTURE0)
-      oGl.bindTexture(oGl.TEXTURE_2D, oFrom.texture)
-      oGl.activeTexture(oGl.TEXTURE1)
-      oGl.bindTexture(oGl.TEXTURE_2D, oTexture)
-      oGl.uniform4f(at('uBox'), oLook.box.x, oLook.box.y, oLook.box.w, oLook.box.h)
+      this.hold(0, oFrom.texture)
+      this.hold(1, oTexture ?? this.oFull)
+      this.place(at, oDrawn, fAspect)
+      oGl.uniform1i(at('uAdjusts'), oTexture ? 0 : 1)
       oGl.uniform4f(at('uPart'), oPart.x, oPart.y, oPart.w, oPart.h)
       oGl.uniform1f(at('uOpacity'), oLook.opacity)
       oGl.uniform1i(at('uBlend'), BLENDS.indexOf(oLook.blend))
@@ -142,12 +165,33 @@ export class Renderer {
       ;[oFrom, oTo] = [oTo, oFrom]
     }
     oGl.bindFramebuffer(oGl.FRAMEBUFFER, null)
-    oGl.useProgram(this.oCopy.program)
-    oGl.uniform1i(this.oCopy.at('uTurn'), 1)
-    oGl.uniform1i(this.oCopy.at('uLayer'), 0)
-    oGl.activeTexture(oGl.TEXTURE0)
-    oGl.bindTexture(oGl.TEXTURE_2D, oFrom.texture)
+    oGl.useProgram(this.oShow.program)
+    const show = this.oShow.at
+    oGl.uniform1i(show('uTurn'), 1)
+    oGl.uniform1i(show('uLayer'), 0)
+    oGl.uniform1i(show('uMask'), 2)
+    oGl.uniform1i(show('uScreen'), oScreen ? 1 : 0)
+    this.hold(0, oFrom.texture)
+    this.hold(2, this.oFull)
+    if (oScreen) {
+      oGl.uniform4f(show('uView'), oView.x, oView.y, oView.w, oView.h)
+      oGl.uniform1f(show('uSquare'), oScreen.square)
+      oGl.uniform3f(show('uStage'), ...oScreen.stage)
+      oGl.uniform1i(show('uVeil'), oScreen.veil?.mask ? 1 : 0)
+      this.place(show, oScreen.veil ?? { look: { box: WHOLE } }, fAspect)
+    }
     oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
+  }
+  private hold(iUnit: number, oTexture: WebGLTexture): void {
+    this.gl.activeTexture(this.gl.TEXTURE0 + iUnit)
+    this.gl.bindTexture(this.gl.TEXTURE_2D, oTexture)
+  }
+  /** Where a layer is and what part of it is hidden. */
+  private place(at: Program['at'], { look: oLook, mask: oMask }: { look: Pick<Look, 'box' | 'turn' | 'flipX' | 'flipY'>; mask?: Drawn['mask'] }, fAspect: number): void {
+    const [a, b, c, d, e, f] = intoLayer(oLook, fAspect)
+    this.gl.uniformMatrix3fv(at('uInto'), false, [a, b, 0, c, d, 0, e, f, 1])
+    this.hold(2, oMask?.texture ?? this.oFull)
+    this.gl.uniform1i(at('uInverse'), oMask?.inverse ? 1 : 0)
   }
 
   /** Waits until the chip has really finished: reading a pixel back is the only sure way. */
@@ -158,7 +202,8 @@ export class Renderer {
   dispose(): void {
     this.dropSheets()
     this.gl.deleteProgram(this.oLayer.program)
-    this.gl.deleteProgram(this.oCopy.program)
+    this.gl.deleteProgram(this.oShow.program)
+    this.gl.deleteTexture(this.oFull)
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
     this.canvas.width = this.canvas.height = 1
   }

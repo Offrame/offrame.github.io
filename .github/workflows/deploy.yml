@@ -28,12 +28,21 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      # Nothing is published if the page tries to reach any other site
       - run: pip install --quiet --break-system-packages playwright pillow
-      - run: |
+      - name: Servers for the checks
+        run: |
           npx vite preview --port 4175 &
-          curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://localhost:4175/
-          python3 scripts/privacy.py
+          npx vite --port 4176 &
+          for iPort in 4175 4176; do curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://localhost:$iPort/; done
+      # Nothing is published if the page tries to reach any other site, or if what it keeps can be read
+      - name: Privacy
+        run: python3 scripts/privacy.py
+      - name: New versions wait for permission
+        run: python3 scripts/versions.py
+      - name: Drawing engine
+        run: python3 scripts/engine.py
+      - name: Whole journey
+        run: python3 scripts/journey.py src/assets/menu/cumbre.webp
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
