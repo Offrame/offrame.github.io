@@ -1,9 +1,10 @@
 /* Full size export, one layer at a time. Only the page being built and the layer in hand are in
    memory, so a project with thirty layers needs the same as one with two. */
 
+import { roomOf } from '../collage/collage'
 import { drawFixed, type OpenFix } from '../fill/patch'
 import { penOf } from './colour'
-import { intoLayer, seenThrough, tilesFor, WHOLE } from './recipe'
+import { intoLayer, overlap, seenThrough, tilesFor, WHOLE } from './recipe'
 import { reachAround, smallSize, type Around, type Look, type Renderer } from './renderer'
 import { reachOf } from './tone'
 
@@ -64,6 +65,7 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
     oStop?.throwIfAborted()
     const { tone: oTone, box: oBox } = oLayer.look
     const oPath = intoLayer(oLayer.look, fAspect)
+    const oRoom = roomOf(oLayer.look, fAspect)
     const oWide = { w: oBox.w * oSize.w, h: oBox.h * oSize.h }
     const oPicture = await oLayer.open?.(Math.ceil(oWide.w))
     const aFixes = (await oLayer.fixes?.()) ?? []
@@ -84,7 +86,9 @@ export async function composePhoto(oRenderer: Renderer, aLayers: SourceLayer[], 
       const iWide = Math.min(oSize.w, oTile.x + oTile.w + iRim) - iLeft
       const iHigh = Math.min(oSize.h, oTile.y + oTile.h + iRim) - iTop
       const oView = { x: iLeft / oSize.w, y: iTop / oSize.h, w: iWide / oSize.w, h: iHigh / oSize.h }
-      const oSeen = seenThrough(oPath, oView)
+      // What falls outside its cell is not even looked at
+      const oShown = overlap(oRoom, oView)
+      const oSeen = oShown && seenThrough(oPath, oShown)
       if (oSeen) {
         const oPart = oPicture ? cut(oPicture, aFixes, oSeen, fShrink, reachOf(oTone), oPiece, oRenderer.wide) : WHOLE
         if (oPicture) oTexture = oRenderer.upload(oPiece, oTexture)

@@ -2,6 +2,7 @@
 /* Where the picture is seen and touched. One finger moves the chosen layer, or the picture when it is enlarged;
    two fingers enlarge and turn; a tap with two undoes and with three does it again. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { photoAt, removeCell } from '../collage/collage'
 import { follow, intoLayer, ontoDoc } from '../engine/recipe'
 import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, coverLayer, EMPTY_MASK, freeName, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type AdjustLayer, type DrawLayer, type PhotoLayer, type Stroke, type TextLayer } from '../project/model'
 import type { Pass } from '../fill/patch'
@@ -9,8 +10,10 @@ import { pressOf, redraw, SHAPES, snapShape, startDrawing, type LineInk, type Ru
 import { rewrapped } from '../text/layer'
 import Icon from '../ui/Icon.vue'
 import { say, sayError } from '../ui/notice'
-import { canMove, coverIn, drawingIn, isCropping, isDrawing, isErasing, isMasking, photoIn, useDesk, usePreview, useSession } from './desk'
+import { canMove, coverIn, drawingIn, isCropping, isDrawing, isErasing, isMasking, isSharing, photoIn, useDesk, usePreview, useSession } from './desk'
+import { useCells, isCovering, turnIn, type CellAct } from './cells'
 import { copyOver, takeAway } from './fixer'
+import { fillCell, filesOf } from './sharing'
 import { Preview } from './preview'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
 
@@ -41,7 +44,8 @@ const fAspect = computed(() => aspectOf(oSession.doc.value))
 /** The chosen layer, if it is one that has a place of its own. The floor of the project has no frame: it is everywhere. */
 const oFramed = computed<Placed | null>(() => {
   const oLayer = layer.value
-  return canMove(oDesk, oLayer) && isPlaced(oLayer) && !oLayer.hidden && !(oLayer.locked && oSession.doc.value.layers[0] === oLayer) ? oLayer : null
+  // One that is in a cell of a collage has the outline of its cell, and is moved in another way
+  return canMove(oDesk, oLayer) && isPlaced(oLayer) && !oLayer.hidden && !(oLayer.kind === 'photo' && oLayer.cell) && !(oLayer.locked && oSession.doc.value.layers[0] === oLayer) ? oLayer : null
 })
 const corners = (oLayer: Placed): Spot[] => cornersOf(oLayer, fAspect.value).map((oSpot) => toStage(oCamera.value, oSession.doc.value, oSpot))
 const aCorners = computed(() => (oFramed.value ? corners(oFramed.value) : []))
@@ -110,9 +114,12 @@ function wheel(oEvent: WheelEvent): void {
   }
 }
 
+const oCells = useCells(oSession, oDesk, oPreview, oCamera)
+
 // ---- Fingers -----------------------------------------------------------------------------------
 
 type Act =
+  | CellAct
   | { kind: 'rest' }
   | { kind: 'pan'; from: Camera; at: Spot }
   | { kind: 'move'; layer: Placed; at: Spot }
@@ -145,6 +152,7 @@ const onLayer = (oLayer: Layer, oSpot: Spot): Spot => {
 /** And where on what its mask is painted. */
 const onMask = (oLayer: Layer, oSpot: Spot): Spot => (masksPage(oLayer) ? toDoc(oCamera.value, oSession.doc.value, oSpot) : onLayer(oLayer, oSpot))
 function isOn(oLayer: Placed, oSpot: Spot, fReach = 0): boolean {
+  if (oLayer.kind === 'photo' && oLayer.cell && !oCells.isSeen(oLayer, oSpot)) return false
   const { x, y } = onLayer(oLayer, oSpot)
   const fWide = oLayer.place.w * oSession.doc.value.w * oCamera.value.zoom
   const fX = fReach / fWide
@@ -355,7 +363,8 @@ function down(oEvent: PointerEvent): void {
     const aAt = [...mFingers.values()] as [Spot, Spot]
     const oMiddle = { x: (aAt[0].x + aAt[1].x) / 2, y: (aAt[0].y + aAt[1].y) / 2 }
     const oLayer = movable()
-    oAct = oLayer && isOn(oLayer, oMiddle, 24) ? { kind: 'pinchLayer', layer: oLayer, at: aAt } : { kind: 'pinchView', from: oCamera.value, at: aAt }
+    if (oAct.kind === 'cell') oCells.end(oAct, true)
+    oAct = oLayer && isOn(oLayer, oMiddle, 24) ? { kind: 'pinchLayer', layer: oLayer, at: aAt } : (oCells.pinch(oMiddle, aAt) ?? { kind: 'pinchView', from: oCamera.value, at: aAt })
   } else oAct = { kind: 'rest' }
 }
 function actOfOne(oEvent: PointerEvent, oSpot: Spot): Act {
@@ -375,6 +384,10 @@ function actOfOne(oEvent: PointerEvent, oSpot: Spot): Act {
   if (bErase.value) return startErase(oSpot)
   const oLayer = movable()
   if (bDraw.value && !(oLayer && (isOn(oLayer, oSpot, 12) || (oEvent.target as HTMLElement).dataset.corner))) return startInk(oEvent, oSpot)
+  if (!oLayer || !isOn(oLayer, oSpot, 12)) {
+    const oCell = bDraw.value ? null : !(oEvent.target as HTMLElement).dataset.corner && !(oEvent.target as HTMLElement).dataset.side && oCells.start(oSpot)
+    if (oCell) return oCell
+  }
   if (!oLayer) return oPan
   const { side: sSide } = (oEvent.target as HTMLElement).dataset
   if (sSide && oLayer.kind === 'text') return { kind: 'side', layer: oLayer, at: oSpot, side: Number(sSide) as 1 | -1 }
@@ -414,11 +427,12 @@ function move(oEvent: PointerEvent): void {
   if (fTip.value) Object.assign(oTip, oSpot, { seen: !bMask.value || oDesk.brush.kind !== 'ramp' })
   if (!mFingers.has(oEvent.pointerId)) return
   mFingers.set(oEvent.pointerId, oSpot)
-  if (!oTouch.moved && Math.hypot(oSpot.x - oTouch.at.x, oSpot.y - oTouch.at.y) < 5 && mFingers.size === 1 && oAct.kind !== 'pick') return
+  if (!oTouch.moved && Math.hypot(oSpot.x - oTouch.at.x, oSpot.y - oTouch.at.y) < 5 && mFingers.size === 1 && oAct.kind !== 'pick' && !(oAct.kind === 'cell' && oAct.lifted)) return
   if (!oTouch.moved && mFingers.size > 1 && oEvent.timeStamp - oTouch.time < 120) return
   oTouch.moved = true
   const oDoc = oSession.doc.value
   if (oAct.kind === 'pick') sample(oSpot)
+  else if (oAct.kind === 'border' || oAct.kind === 'cell' || oAct.kind === 'pinchCell') oCells.move(oAct, oSpot, [...mFingers.values()])
   else if (oAct.kind === 'ink' || oAct.kind === 'rub') moveInk(oAct, oEvent)
   else if (oAct.kind === 'cover') moveCover(oAct, oEvent)
   else if (oAct.kind === 'erase') moveErase(oAct, oEvent)
@@ -512,8 +526,10 @@ function up(oEvent: PointerEvent): void {
     oAct = { kind: 'rest' }
     return
   }
+  const bLifted = oAct.kind === 'cell' && oAct.lifted
+  if (oAct.kind === 'cell') oCells.end(oAct, bCancelled)
   if (!mFingers.size) {
-    if (!oTouch.moved && !bCancelled && oEvent.timeStamp - oTouch.time < 400) tap(oTouch.most, spotOf(oEvent), oEvent.timeStamp)
+    if (!bLifted && !oTouch.moved && !bCancelled && oEvent.timeStamp - oTouch.time < 400) tap(oTouch.most, spotOf(oEvent), oEvent.timeStamp)
     oGuides.value = {}
     oRamp.value = null
     oSession.settle()
@@ -530,6 +546,8 @@ function tap(iFingers: number, oSpot: Spot, fTime: number): void {
     return
   }
   if (bMask.value) return
+  // In a collage the cells are touched, and enlarging it is done with two fingers
+  if (isSharing(oDesk) && oCells.tap(oSpot)) return
   const bTwice = fTime - oLastTap.time < 320 && Math.hypot(oSpot.x - oLastTap.at.x, oSpot.y - oLastTap.at.y) < 30
   oLastTap = { time: bTwice ? 0 : fTime, at: oSpot }
   const aLayers = oSession.doc.value.layers
@@ -628,6 +646,28 @@ watch([() => original, bMask, () => oDesk.brush.veil, () => oSession.selected.va
 watch(() => [oDesk.brush.size, oDesk.brush.soft, ...Object.values(oDesk.ink.sizes), oDesk.erase.size], () => fTip.value && Object.assign(oTip, { x: oStage.value.w / 2, y: oStage.value.h / 2, seen: true }))
 watch([bMask, () => oDesk.ink.view, bDraw], () => (oTip.seen = false))
 
+// ---- The photo of a cell -----------------------------------------------------------------------
+
+const oCellPhoto = computed(() => photoAt(oSession.doc.value, oDesk.cell))
+const oCellSpot = computed(() => {
+  const oBox = oCells.box.value
+  if (!oBox || oCells.ghost.seen) return null
+  const iWide = oCellPhoto.value ? 230 : 46
+  const fTop = oBox.top - 52 >= 8 ? oBox.top - 52 : oBox.bottom + 56 <= oStage.value.h ? oBox.bottom + 8 : Math.max(8, oBox.top + 8)
+  return { left: `${Math.max(8, Math.min(oStage.value.w - iWide - 8, (oBox.left + oBox.right) / 2 - iWide / 2))}px`, top: `${Math.min(oStage.value.h - 52, fTop)}px` }
+})
+function changeCell(sWhat: 'turn' | 'mirror' | 'size'): void {
+  const oLayer = oCellPhoto.value
+  if (oLayer) oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { place: turnIn(oSession.doc.value, oLayer, sWhat) }), { turn: 'Girar', mirror: 'Voltear', size: 'Encajar' }[sWhat])
+}
+function dropCellPhoto(): void {
+  const oDoc = oSession.doc.value
+  if (!oDoc.grid) return
+  // The last one leaves its cell, or there would be no page
+  oSession.edit(oDoc.grid.cells.length > 1 ? removeCell(oDoc, oDesk.cell) : removeLayer(oDoc, oCellPhoto.value?.id ?? ''), 'Quitar la foto')
+  oDesk.cell = ''
+}
+
 const sWhat = computed(() => (oFramed.value?.kind === 'sticker' ? 'sticker' : 'texto'))
 function copyText(): void {
   const oLayer = oFramed.value
@@ -657,6 +697,23 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
     <p v-if="bLoading" class="wait" role="status">Abriendo la foto…</p>
 
     <template v-if="!original && !oDesk.crop">
+      <svg v-if="oCells.outline.value || oCells.target.value" class="lines" aria-hidden="true" :width="oStage.w" :height="oStage.h">
+        <g :transform="oCells.corner.value"><path :d="oCells.outline.value" class="cell" /><path v-if="oCells.target.value" :d="oCells.target.value" class="cell aim" /></g>
+      </svg>
+      <span v-for="(oHandle, i) in oCells.handles.value" :key="i" class="side" aria-hidden="true" :style="{ transform: `translate(${oHandle.x}px, ${oHandle.y}px) rotate(${oHandle.turn}rad)` }" />
+      <label v-for="oCell in oCells.empty.value" :key="oCell.id" class="empty" :style="{ transform: `translate(${oCell.x}px, ${oCell.y}px) translate(-50%, -50%)` }" @pointerdown.stop>
+        <input class="only-read" type="file" accept="image/*" multiple aria-label="Poner una foto en este hueco" @change="fillCell(oSession, oCell.id, filesOf($event))" /><Icon name="plus" :size="26" />
+      </label>
+      <div v-if="oCellSpot" class="acts" :style="oCellSpot" @pointerdown.stop>
+        <template v-if="oCellPhoto">
+          <label><input class="only-read" type="file" accept="image/*" aria-label="Cambiar la foto por otra" @change="fillCell(oSession, oDesk.cell, filesOf($event).slice(0, 1))" /><Icon name="photo" :size="19" /></label>
+          <button type="button" aria-label="Girar la foto" @click.stop="changeCell('turn')"><Icon name="turn" :size="19" /></button>
+          <button type="button" aria-label="Voltear la foto" @click.stop="changeCell('mirror')"><Icon name="mirror" :size="19" /></button>
+          <button type="button" :aria-label="isCovering(oSession.doc.value, oCellPhoto) ? 'Ver la foto entera' : 'Llenar el hueco'" @click.stop="changeCell('size')"><Icon :name="isCovering(oSession.doc.value, oCellPhoto) ? 'shrink' : 'grow'" :size="19" /></button>
+        </template>
+        <button type="button" :aria-label="oCellPhoto ? 'Quitar la foto' : 'Quitar el hueco'" @click.stop="dropCellPhoto"><Icon name="bin" :size="19" /></button>
+      </div>
+      <img v-if="oCells.ghost.seen" class="ghost" :src="oCells.ghost.thumb" alt="" :style="{ transform: `translate(${oCells.ghost.x}px, ${oCells.ghost.y}px) translate(-50%, -60%)` }" />
       <svg v-if="aCorners.length || oRamp || oGuides.x !== undefined || oGuides.y !== undefined" class="lines" aria-hidden="true" :width="oStage.w" :height="oStage.h">
         <polygon v-if="aCorners.length" :points="aCorners.map((oCorner) => `${oCorner.x},${oCorner.y}`).join(' ')" :class="{ still: oFramed?.locked }" />
         <line v-if="oGuides.x !== undefined" :x1="oCamera.x + oGuides.x * oSession.doc.value.w * oCamera.zoom" :x2="oCamera.x + oGuides.x * oSession.doc.value.w * oCamera.zoom" y1="0" :y2="oStage.h" />
@@ -712,7 +769,12 @@ circle.full { fill: #fff; }
 .side { position: absolute; left: -18px; top: -20px; width: 36px; height: 40px; cursor: ew-resize; }
 .side::after { content: ''; position: absolute; left: 14.5px; top: 9px; width: 7px; height: 22px; border: 1px solid #c4157a; border-radius: 3px; background: #fff; }
 .acts { position: absolute; display: flex; border-radius: var(--r-control); background: rgb(20 20 20 / 0.86); }
-.acts button { display: grid; place-items: center; width: 46px; height: 44px; }
+.acts button, .acts label { display: grid; place-items: center; width: 46px; height: 44px; cursor: pointer; }
+.acts label:has(:focus-visible), .empty:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
+.cell { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.cell.aim { fill: rgb(255 79 168 / 0.25); stroke: #fff; }
+.empty { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: rgb(20 20 20 / 0.82); cursor: pointer; }
+.ghost { position: absolute; left: 0; top: 0; width: 108px; height: 108px; object-fit: cover; border: 2px solid #fff; border-radius: var(--r-control); opacity: 0.92; pointer-events: none; }
 .acts button:disabled { opacity: 0.35; }
 .acts [aria-pressed='true'] { color: var(--accent-soft); }
 .ask { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.86); font-size: var(--t-small); font-weight: 600; white-space: nowrap; pointer-events: none; }

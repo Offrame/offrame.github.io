@@ -17,6 +17,8 @@ import BrushTools from './BrushTools.vue'
 import Colours from './Colours.vue'
 import { TEXT_VIEWS, useDesk, useSession } from './desk'
 import Dials, { type RoundDial } from './Dials.vue'
+import FadePicker from './FadePicker.vue'
+import { FADES } from './fades'
 import FontGrid from './FontGrid.vue'
 import StyleStrip from './StyleStrip.vue'
 import { snapTurn } from './view'
@@ -134,14 +136,11 @@ function actFormat(sId: string): void {
 // ---- Colour ------------------------------------------------------------------------------------
 
 const KINDS: { id: Fill['kind']; name: string }[] = [{ id: 'colour', name: 'Color' }, { id: 'blend', name: 'Degradado' }, { id: 'picture', name: 'Foto' }, { id: 'none', name: 'Hueco' }]
-const BLENDS = [['#ffd166', '#ef476f'], ['#ff4fa8', '#7b5cff'], ['#7ef0ff', '#3d6bff'], ['#fff1b8', '#d9a441', '#8a5a16'], ['#f5f7fa', '#8d99ae'], ['#b8ff6b', '#12a37f'], ['#ff8a3d', '#c01048'], ['#ffffff', '#ffb3d9'], ['#232526', '#8e9eab']]
 const oFill = computed(() => oLetters.value.fill)
-/** What is in hand of a fade: one of its colours or the way it goes. */
-const sStop = ref<number | 'angle'>('angle')
 function setKind(sKind: Fill['kind']): void {
   if (sKind === oFill.value.kind) return
   if (sKind === 'colour') setLetters({ fill: { kind: 'colour', colour: colourOf(oFill.value) } }, 'Color')
-  else if (sKind === 'blend') setLetters({ fill: { kind: 'blend', colours: oFill.value.kind === 'colour' && !['#ffffff', '#000000'].includes(oFill.value.colour) ? [oFill.value.colour, '#ffffff'] : BLENDS[0], angle: 90 } }, 'Degradado')
+  else if (sKind === 'blend') setLetters({ fill: { kind: 'blend', colours: oFill.value.kind === 'colour' && !['#ffffff', '#000000'].includes(oFill.value.colour) ? [oFill.value.colour, '#ffffff'] : FADES[0], angle: 90 } }, 'Degradado')
   else if (sKind === 'none') {
     setLetters({ fill: { kind: 'none' } }, 'Hueco')
     // With nothing inside and nothing around, there would be nothing
@@ -164,7 +163,6 @@ async function fillWith(oEvent: Event): Promise<void> {
 const setBlend = (oChange: { colours?: string[]; angle?: number }, sJoin = ''): void => {
   if (oFill.value.kind === 'blend') setLetters({ fill: { ...oFill.value, ...oChange } }, 'Degradado', sJoin)
 }
-const cssOf = (aColours: string[], iAngle = 90): string => `linear-gradient(${iAngle + 90}deg, ${aColours.join(', ')})`
 const setOpacity = (fValue: number): void => {
   if (oText.value) oSession.edit(changeLayer(oSession.doc.value, oText.value.id, { opacity: fValue }), 'Opacidad', `opacity ${oText.value.id}`)
 }
@@ -297,16 +295,7 @@ function setGap(sId: string, fValue: number): void {
           </template>
         </div>
         <Colours v-if="oFill.kind === 'colour'" :value="oFill.colour" @pick="setLetters({ fill: { kind: 'colour', colour: $event } }, 'Color', 'fill')" @done="oSession.settle()" />
-        <template v-else-if="oFill.kind === 'blend'">
-          <div class="strip stops">
-            <button v-for="(sColour, i) in oFill.colours" :key="i" type="button" :aria-label="`Color ${i + 1} del degradado`" :aria-pressed="sStop === i" @click="sStop = i"><span :style="{ background: sColour }" /></button>
-            <button type="button" class="word" :aria-pressed="sStop === 'angle'" @click="sStop = 'angle'">{{ oFill.angle }}°</button>
-            <span class="gap" />
-            <button v-for="aColours in BLENDS" :key="aColours.join()" type="button" :aria-label="`Degradado de ${aColours.join(' a ')}`" @click="setBlend({ colours: aColours })"><span :style="{ background: cssOf(aColours) }" /></button>
-          </div>
-          <Colours v-if="sStop !== 'angle' && oFill.colours[sStop]" :value="oFill.colours[sStop]" @pick="setBlend({ colours: oFill.colours.map((sColour, i) => (i === sStop ? $event : sColour)) }, `stop ${sStop}`)" @done="oSession.settle()" />
-          <div v-else class="line"><span>Dirección</span><Ruler label="Dirección del degradado" :value="oFill.angle" :min="-180" :max="180" :rest="90" unit="°" @change="setBlend({ angle: $event }, 'angle')" @done="oSession.settle()" /></div>
-        </template>
+        <FadePicker v-else-if="oFill.kind === 'blend'" :colours="oFill.colours" :angle="oFill.angle" @change="setBlend" @done="oSession.settle()" />
         <div v-else-if="oFill.kind === 'picture'" class="line"><span>Tamaño de la foto</span><Ruler label="Tamaño de la foto" :value="oFill.zoom" :min="100" :max="400" :rest="100" unit=" %" @change="setLetters({ fill: { ...oFill, zoom: $event } }, 'Tamaño de la foto', 'zoom')" @done="oSession.settle()" /><b>{{ oFill.zoom }}</b></div>
         <p v-else class="hint">Solo queda el contorno. Cambia su grosor y su color en Contorno.</p>
         <div v-if="oFill.kind !== 'blend' && !oDesk.wide" class="line"><span>Opacidad</span><Ruler label="Opacidad del texto" :value="oText.opacity" :min="0" :rest="100" unit=" %" @change="setOpacity" @done="oSession.settle()" /><b>{{ oText.opacity }}</b></div>
@@ -365,13 +354,6 @@ h2 { font-size: var(--t-body); font-weight: 700; }
 .chip[aria-checked='true'], .chip[aria-pressed='true'], .chip.on { background: var(--ink); color: #1a1a1a; }
 .chip:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
 .chip.held[aria-pressed='true'] { box-shadow: inset 0 -3px 0 var(--accent); }
-.stops { flex: none; align-items: center; gap: 2px; height: 48px; padding: 0 14px; }
-.stops button { flex: none; display: grid; place-items: center; width: 42px; height: 44px; }
-.stops button span { width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28); }
-.stops [aria-pressed='true'] span { outline: 2px solid #fff; outline-offset: 3px; }
-.stops .word { width: 56px; color: var(--ink-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
-.stops .word[aria-pressed='true'] { color: #fff; }
-.gap { flex: none; width: 1px; height: 24px; margin: 0 6px; background: #555; }
 .line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--edge); }
 .line > span { flex: none; color: var(--ink-soft); font-size: 0.9375rem; }
 .line > b { flex: none; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -386,6 +368,6 @@ form button { padding: 0 20px; border-radius: var(--r-control); background: var(
   .start, .line, .hint { padding-left: 0; padding-right: 0; }
   .views { flex-wrap: wrap; gap: 0 16px; padding: 0; }
   .views button { height: 36px; }
-  .words, .chips, .stops { flex-wrap: wrap; height: auto; padding: 4px 0; }
+  .words, .chips { flex-wrap: wrap; height: auto; padding: 4px 0; }
 }
 </style>

@@ -1,13 +1,15 @@
 /* What is seen while editing. It works with copies of the photos at the size of the screen; when the view is
    enlarged and the hand stops, it brings the piece that is seen from the original, so that it is sharp. */
 
+import { paintBack } from '../collage/back'
+import { celled, lookIn, roomOf } from '../collage/collage'
 import { penOf } from '../engine/colour'
 import { aroundOf } from '../engine/export-photo'
 import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { Renderer, type Around, type Drawn } from '../engine/renderer'
 import { scanOf, SILENT, type Tone } from '../engine/tone'
-import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
+import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Back, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
 import { closeFixes, openFixes, openPhoto } from '../project/photos'
 import type { Ink } from '../ink/ink'
@@ -125,6 +127,8 @@ export class Preview {
   private mCopies = new Map<string, Copy>()
   /** The last copy that was seen of each layer. */
   private mFaces = new Map<string, string>()
+  private oQueue: Promise<void> = Promise.resolve()
+  private oBack: { of: Back; aspect: number; texture: WebGLTexture } | null = null
   private mLoading = new Map<string, Promise<void>>()
   private mMasks = new Map<string, MaskCopy>()
   private mDetails = new Map<string, Detail>()
@@ -189,7 +193,7 @@ export class Preview {
 
   /** Keeps a copy the size of the screen of a photo that is already open, and closes it. */
   private take(sFace: string, oBitmap: ImageBitmap, aFixes: OpenFix[]): void {
-    const fScale = Math.min(1, COPY_SIDE / Math.max(oBitmap.width, oBitmap.height))
+    const fScale = Math.min(1, this.copySide / Math.max(oBitmap.width, oBitmap.height))
     const oSmall = new OffscreenCanvas(Math.max(1, Math.round(oBitmap.width * fScale)), Math.max(1, Math.round(oBitmap.height * fScale)))
     drawFixed(penOf(oSmall, this.bWide), oBitmap, aFixes, { x: 0, y: 0, w: oBitmap.width, h: oBitmap.height }, oSmall.width, oSmall.height)
     const oThumb = document.createElement('canvas')
@@ -205,16 +209,27 @@ export class Preview {
     this.paintSoon()
     this.tell.ready()
   }
+  /** In a collage each photo is seen smaller, and there are many: smaller copies will do. */
+  private get copySide(): number {
+    const iCells = this.doc.grid?.cells.length ?? 1
+    return iCells > 4 ? 1280 : iCells > 1 ? 1600 : COPY_SIDE
+  }
   private load(oLayer: PhotoLayer): Promise<void> {
     const sFace = faceOf(oLayer)
     if (this.mCopies.has(sFace)) return Promise.resolve()
     let oLoading = this.mLoading.get(sFace)
     if (!oLoading) {
-      oLoading = Promise.all([openPhoto(oLayer.picture), openFixes(oLayer.fixes)])
-        .then(([oBitmap, aFixes]) => (this.bGone ? oBitmap.close() : this.take(sFace, oBitmap, aFixes)))
+      // One after another: several large photos open at once are more than a phone can take
+      oLoading = this.oQueue.then(async () => {
+        if (this.bGone) return
+        const oBitmap = await openPhoto(oLayer.picture)
+        const aFixes = await openFixes(oLayer.fixes)
+        if (this.bGone) oBitmap.close()
+        else this.take(sFace, oBitmap, aFixes)
+      })
         .catch((oError: Error) => this.tell.missing(oError.message))
         .finally(() => this.mLoading.delete(sFace))
-      this.mLoading.set(sFace, oLoading)
+      this.mLoading.set(sFace, (this.oQueue = oLoading))
     }
     return oLoading
   }
@@ -507,7 +522,7 @@ export class Preview {
     if (!this.iFrame && !this.bGone) this.iFrame = requestAnimationFrame(() => this.paint())
   }
   private drawn(oLayer: Layer, bDetail: boolean): Drawn | null {
-    const oLook = lookOf(oLayer, aspectOf(this.doc))
+    const oLook = lookIn(this.doc, oLayer)
     const oMask = this.maskOf(oLayer)
     const oShared = { look: oLook, mask: oMask && { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
     if (oLayer.kind === 'adjust') return oShared
@@ -530,16 +545,28 @@ export class Preview {
     const oDrawn = { ...oShared, around: oCopy.around }
     return oDetail?.key === this.keyOf(oLayer) ? { ...oDrawn, texture: oDetail.texture, part: oDetail.part } : { ...oDrawn, texture: oCopy.texture }
   }
+  /** What is behind everything, if the project has something there. */
+  private backDrawn(): Drawn[] {
+    const { back: oBack } = this.doc
+    const fAspect = aspectOf(this.doc)
+    if (!oBack) return []
+    if (this.oBack?.of !== oBack || this.oBack.aspect !== fAspect) {
+      const oPhoto = oBack.kind === 'soft' ? this.fillingOf(oBack.picture) : undefined
+      // While its photo is being opened, the one that there was
+      if (oBack.kind !== 'soft' || oPhoto) this.oBack = { of: oBack, aspect: fAspect, texture: this.oRenderer.upload(paintBack(oBack, fAspect, this.bWide, oPhoto ?? undefined), this.oBack?.texture) }
+    }
+    return this.oBack ? [{ texture: this.oBack.texture, look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT } }] : []
+  }
   private pile(bDetail: boolean): Drawn[] {
     if (this.original) {
       const oFirst = this.doc.layers.find((oLayer) => oLayer.kind === 'photo')
-      const oDrawn = oFirst && this.drawn({ ...oFirst, recipe: PLAIN, filter: undefined, mask: undefined, opacity: 100, blend: 'normal' }, bDetail)
-      return oDrawn ? [oDrawn] : []
+      const aPhotos = this.doc.grid ? celled(this.doc) : oFirst?.kind === 'photo' ? [oFirst] : []
+      return [...this.backDrawn(), ...aPhotos.flatMap((oLayer) => this.drawnOne({ ...oLayer, recipe: PLAIN, filter: undefined, mask: undefined, opacity: 100, blend: 'normal' }, bDetail))]
     }
     const aLayers = this.doc.layers.filter((oLayer) => !oLayer.hidden)
     const oLive = bDetail ? this.liveDrawn() : undefined
     const iLive = oLive && this.oLive?.above ? aLayers.findIndex(({ id: sId }) => sId === this.oLive!.above) : -1
-    return [...aLayers.flatMap((oLayer, iLayer) => [...(this.drawnOne(oLayer, bDetail)), ...(oLive && iLayer === iLive ? [oLive] : [])]), ...(oLive && iLive < 0 ? [oLive] : [])]
+    return [...this.backDrawn(), ...aLayers.flatMap((oLayer, iLayer) => [...(this.drawnOne(oLayer, bDetail)), ...(oLive && iLayer === iLive ? [oLive] : [])]), ...(oLive && iLive < 0 ? [oLive] : [])]
   }
   private drawnOne(oLayer: Layer, bDetail: boolean): Drawn[] {
     const oDrawn = this.drawn(oLayer, bDetail)
@@ -567,7 +594,7 @@ export class Preview {
   private veiled(oLayer: Layer): Drawn | undefined {
     const oMask = this.maskOf(oLayer)
     if (!oMask) return undefined
-    return { look: masksPage(oLayer) ? { ...lookOf(oLayer, 1), box: WHOLE, turn: 0, leanX: 0, leanY: 0 } : lookOf(oLayer, aspectOf(this.doc)), mask: { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
+    return { look: masksPage(oLayer) ? { ...lookOf(oLayer, 1), box: WHOLE, turn: 0, leanX: 0, leanY: 0 } : lookIn(this.doc, oLayer), mask: { texture: oMask.texture, inverse: oMask.mask.inverse, page: masksPage(oLayer) } }
   }
 
   /** The whole document, or some of its layers, in a small picture of its own. */
@@ -631,7 +658,9 @@ export class Preview {
       const oCopy = this.copyOf(oLayer)
       const fNeeded = oLayer.place.w * this.doc.w * this.camera.zoom * this.fDots
       if (!oCopy || oCopy.full <= oCopy.w || fNeeded < oCopy.w * 1.1) continue
-      const oPart = seenThrough(intoLayer(lookOf(oLayer, fAspect), fAspect), oSight)
+      const oLook = lookIn(this.doc, oLayer)
+      const oShown = overlap(oSight, roomOf(oLook, fAspect))
+      const oPart = oShown && seenThrough(intoLayer(oLook, fAspect), oShown)
       if (!oPart) continue
       const sKey = this.keyOf(oLayer)
       const oBitmap = await openPhoto(oLayer.picture).catch(() => null)

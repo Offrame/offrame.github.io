@@ -10,6 +10,7 @@ import Icon from '../ui/Icon.vue'
 import Ruler from '../ui/Ruler.vue'
 import { say, sayError } from '../ui/notice'
 import { useDesk, usePreview, useSession } from './desk'
+import ToAll from './ToAll.vue'
 import { Swatches } from './swatches'
 
 const oSession = useSession()
@@ -129,6 +130,7 @@ async function forget(): Promise<void> {
         <button v-if="sGroup === OWN && ownFilters.some(({ id }) => id === oWorn?.id)" type="button" class="forget" @click="forget">Borrar</button>
       </template>
       <p v-else>{{ sGroup === OWN ? 'Guarda lo que le has hecho a esta foto para usarlo en otras.' : 'Elige uno y regula su intensidad.' }}</p>
+      <ToAll what="filter" />
     </div>
     <Dialog v-if="bNaming" title="Guardar como filtro" @close="bNaming = false">
       <p class="about">Guarda el filtro y los ajustes de esta capa. Se queda cifrado en este dispositivo.</p>

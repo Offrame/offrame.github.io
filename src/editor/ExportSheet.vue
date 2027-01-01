@@ -2,12 +2,16 @@
 /* The photo is made while the person is choosing. That way the weight that is shown is the real one and, when they
    press, it is already there: phones only let a photo be saved right after a touch. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { paintBack } from '../collage/back'
+import { lookIn } from '../collage/collage'
 import { composePhoto, release, type PhotoType, type SourceLayer } from '../engine/export-photo'
 import { maskSheet } from '../engine/mask'
+import { WHOLE } from '../engine/recipe'
 import { Renderer } from '../engine/renderer'
+import { SILENT } from '../engine/tone'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
 import { paintInk } from '../ink/paint'
-import { aspectOf, isWide, lookOf, masksPage, picturesIn, sheetRatio, type Doc, type StickerLayer, type TextLayer } from '../project/model'
+import { aspectOf, isWide, masksPage, picturesIn, sheetRatio, type Doc, type StickerLayer, type TextLayer } from '../project/model'
 import { fileName, notesOf, openFixes, openPhoto } from '../project/photos'
 import { paintSticker } from '../sticker/sticker'
 import { openFonts } from '../text/fonts'
@@ -53,15 +57,23 @@ const fDone = ref(0)
 const oReady = shallowRef<File | null>(null)
 const sFailed = ref('')
 
-const sourcesOf = (oDoc: Doc): SourceLayer[] =>
-  oDoc.layers
+const sourcesOf = (oDoc: Doc): SourceLayer[] => [
+  ...(oDoc.back ? [{ look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT }, open: () => backOf(oDoc) } satisfies SourceLayer] : []),
+  ...oDoc.layers
     .filter((oLayer) => !oLayer.hidden && oLayer.opacity)
-    .map((oLayer) => ({
-      look: lookOf(oLayer, aspectOf(oDoc)),
+    .map((oLayer): SourceLayer => ({
+      look: lookIn(oDoc, oLayer),
       open: oLayer.kind === 'photo' ? () => openPhoto(oLayer.picture) : oLayer.kind === 'text' ? (iWide) => textAt(oLayer, iWide, isWide(oDoc)) : oLayer.kind === 'draw' ? async (iWide) => paintInk(oLayer.marks, oLayer.frame, iWide, isWide(oDoc)) : oLayer.kind === 'sticker' ? (iWide) => stickerAt(oLayer, iWide, isWide(oDoc)) : undefined,
       fixes: oLayer.kind === 'photo' && oLayer.fixes?.length ? () => openFixes(oLayer.fixes) : undefined,
       mask: oLayer.mask && { paint: (iLongest) => maskSheet(oLayer.mask!, sheetRatio(oLayer, oDoc), iLongest), inverse: oLayer.mask.inverse, page: masksPage(oLayer) },
-    }))
+    })),
+]
+async function backOf({ back: oBack, ...oDoc }: Doc): Promise<HTMLCanvasElement> {
+  const oPhoto = oBack!.kind === 'soft' ? await openPhoto(oBack!.picture) : undefined
+  const oSheet = paintBack(oBack!, aspectOf(oDoc), isWide(oDoc), oPhoto)
+  oPhoto?.close()
+  return oSheet
+}
 /** A text is not enlarged from what is seen: it is painted again at the size of the photo. */
 async function textAt(oLayer: TextLayer, iWide: number, bWide: boolean): Promise<HTMLCanvasElement> {
   await openFonts(oLayer.text)
@@ -134,7 +146,8 @@ onMounted(async () => {
   oProbe.getContext('2d')
   bWebp.value = (await oProbe.convertToBlob({ type: 'image/webp' })).type === 'image/webp'
   if (!bWebp.value && oChoice.type === 'image/webp') oChoice.type = 'image/jpeg'
-  const oFirst = oSession.doc.value.layers.find((oLayer) => oLayer.kind === 'photo')
+  // A collage was not taken anywhere, nor with any phone: its photos were
+  const oFirst = oSession.doc.value.grid ? undefined : oSession.doc.value.layers.find((oLayer) => oLayer.kind === 'photo')
   if (oFirst?.kind === 'photo') oFacts.value = (await notesOf(oFirst.picture).catch(() => null))?.facts ?? {}
   watch([() => oChoice.type, () => oChoice.quality, () => oChoice.keep], () => {
     localStorage.setItem(SHELF, JSON.stringify(oChoice))

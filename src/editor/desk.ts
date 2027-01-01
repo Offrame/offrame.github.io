@@ -14,7 +14,7 @@ import type { Session } from '../project/session'
 import type { Stretch } from '../text/spans'
 import type { Preview } from './preview'
 
-export type ToolId = 'adjust' | 'filters' | 'text' | 'draw' | 'erase' | 'crop' | 'stickers' | 'face' | 'layers'
+export type ToolId = 'grid' | 'adjust' | 'filters' | 'text' | 'draw' | 'erase' | 'crop' | 'stickers' | 'face' | 'layers'
 export interface Tool {
   id: ToolId
   name: string
@@ -34,6 +34,12 @@ export const TOOLS: Tool[] = [
   { id: 'face', name: 'Retoque', icon: 'face', later: 'Retoque facial. Necesita IA dentro del móvil y está por decidir.' },
   { id: 'layers', name: 'Capas', icon: 'layers' },
 ]
+
+/** A collage has a tool of its own, which comes first, and its page is not cropped: it is shared out. */
+export const toolsOf = (oDoc: Doc): Tool[] => (oDoc.grid ? [{ id: 'grid', name: 'Collage', icon: 'grid' }, ...TOOLS.filter(({ id: sId }) => sId !== 'crop')] : TOOLS)
+
+export type GridView = 'layout' | 'cells' | 'borders' | 'back' | 'page'
+export const GRID_VIEWS: { id: GridView; name: string }[] = [{ id: 'layout', name: 'Plantillas' }, { id: 'borders', name: 'Bordes' }, { id: 'back', name: 'Fondo' }, { id: 'page', name: 'Formato' }, { id: 'cells', name: 'Huecos' }]
 
 export interface Control {
   id: Dial
@@ -132,6 +138,11 @@ export interface Desk {
   write: ((bAll?: boolean) => void) | null
   ink: InkDesk
   erase: EraseDesk
+  gridView: GridView
+  /** The cell of the collage that is in hand, which may be empty. */
+  cell: string
+  /** The next cell that is touched is joined to the one in hand. */
+  joining: boolean
   /** What is being cut out of a photo, while it is. */
   cut: Raw<Cutting> | null
   /** What has been cut out since the project was opened, to put it again. It goes away when the project is closed. */
@@ -155,7 +166,7 @@ const DESK: InjectionKey<Desk> = Symbol('desk')
 const PREVIEW: InjectionKey<ShallowRef<Preview | null>> = Symbol('preview')
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: 'adjust', open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: oSession.doc.value.grid ? 'grid' : 'adjust', gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -173,18 +184,20 @@ const isFree = (oDesk: Desk): boolean => oDesk.open && !oDesk.apart && !oDesk.cr
 export const isDrawing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'draw'
 /** And it takes things away from the photo, or copies them. */
 export const isErasing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'erase'
+/** One finger moves the photos of a collage inside their cells, and the borders between them. */
+export const isSharing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'grid'
 /** The photo that is put right: the one in hand or, if it is another thing, the first one. One that does not move can be put right all the same. */
 export const photoIn = (oDoc: Doc, oLayer?: Layer): PhotoLayer | undefined => [oLayer, ...oDoc.layers].find((oOne): oOne is PhotoLayer => oOne?.kind === 'photo' && !oOne.hidden)
 /** A layer can be moved while the layers, or its text, are in hand, and not while what hides it is being painted. While
     drawing, only a shape can: to draw on top of something is not to move it. */
 export function canMove(oDesk: Desk, oLayer?: Layer): boolean {
   if (!isFree(oDesk)) return false
-  if (oDesk.tool === 'erase') return false
+  if (oDesk.tool === 'erase' || oDesk.tool === 'grid') return false
   if (oDesk.tool === 'draw') return oDesk.ink.view === 'shape' && !!shapeOf(oLayer)
   if (oDesk.tool === 'stickers' && oLayer?.kind === 'sticker') return true
   return hasText(oDesk, oLayer) ? oDesk.textView !== 'behind' : hasLayers(oDesk) && oDesk.layerView !== 'mask'
 }
-export const isMasking = (oDesk: Desk, oLayer?: Layer): boolean => isFree(oDesk) && !['draw', 'stickers', 'erase'].includes(oDesk.tool) && (hasText(oDesk, oLayer) ? oDesk.textView === 'behind' : hasLayers(oDesk) && oDesk.layerView === 'mask')
+export const isMasking = (oDesk: Desk, oLayer?: Layer): boolean => isFree(oDesk) && !['draw', 'stickers', 'erase', 'grid'].includes(oDesk.tool) && (hasText(oDesk, oLayer) ? oDesk.textView === 'behind' : hasLayers(oDesk) && oDesk.layerView === 'mask')
 export const isCropping = (oDesk: Desk): boolean => !!oDesk.crop
 
 /** The drawing that goes on growing: the one in hand or, if it is another thing, the one that is on top of everything.

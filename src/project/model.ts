@@ -5,6 +5,7 @@ import { canBeWide } from '../engine/colour'
 import { filterById } from '../engine/filters'
 import { BLENDS, CORNERS, follow, ontoDoc, PLAIN, WHOLE, type Blend, type Box, type Recipe, type Spot, type Stand } from '../engine/recipe'
 import type { Cover, Look } from '../engine/renderer'
+import type { Grid } from '../collage/grid'
 import type { Ink } from '../ink/ink'
 import type { Dress } from '../sticker/sticker'
 import type { Fill, TextBody } from '../text/style'
@@ -83,6 +84,8 @@ export interface PhotoLayer extends LayerBase {
   /** Width divided by height. */
   ratio: number
   place: Place
+  /** In a collage, the cell that it is seen through. */
+  cell?: string
 }
 export interface AdjustLayer extends LayerBase {
   kind: 'adjust'
@@ -131,11 +134,17 @@ export const takesLight = (oLayer?: Layer): boolean => oLayer?.kind === 'photo' 
 /** The mask of a photo goes with it. Any other stays on the page: what is in front of a text does not move when the text does. */
 export const masksPage = (oLayer: Layer): boolean => oLayer.kind !== 'photo'
 
+/** A background: a colour, one that turns into another, or a photo of the project out of focus. */
+export type Back = Extract<Fill, { kind: 'colour' | 'blend' }> | { kind: 'soft'; picture: string; blur: number }
 export interface Doc {
   w: number
   h: number
   /** With the livelier colours of the photo it started from. */
   wide?: boolean
+  /** What is behind everything. Without it, nothing: what is see-through stays so. */
+  back?: Back
+  /** How the page is shared out, when it is a collage. */
+  grid?: Grid
   /** From back to front. */
   layers: Layer[]
 }
@@ -242,6 +251,8 @@ export function moveLayer(oDoc: Doc, sId: string, iTo: number): Doc {
 }
 export function copyOf(oLayer: Layer): Layer {
   const oCopy = { ...oLayer, id: newId(), name: `${oLayer.name.replace(/ copia( \d+)?$/, '')} copia`, locked: false }
+  // Two photos do not fit in one cell: the copy is a photo on top of the page
+  if (oCopy.kind === 'photo') delete oCopy.cell
   // A little to one side, so that it can be seen that there are two
   return isPlaced(oCopy) && oCopy.place.w < 1 ? { ...oCopy, place: { ...oCopy.place, x: oCopy.place.x + 0.03, y: oCopy.place.y + 0.03 } } : oCopy
 }
@@ -258,7 +269,7 @@ const fillsOf = ({ style: oStyle, spans: aSpans }: TextBody): string[] => [oStyl
 export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture)] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
 /** What a photo looks like: the same one with something put right in it is another. */
 export const faceOf = ({ picture: sPicture, fixes: aFixes = [] }: PhotoLayer): string => [sPicture, ...aFixes.map((oFix) => oFix.picture)].join('+')
-export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => oDoc.layers.flatMap(picturesIn)))
+export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => [...oDoc.layers.flatMap(picturesIn), ...(oDoc.back?.kind === 'soft' ? [oDoc.back.picture] : [])]))
 /** The same layer with other names for its pictures. */
 export function renamePictures(oLayer: Layer, rename: (sPicture: string) => string): Layer {
   if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }

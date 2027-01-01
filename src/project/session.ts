@@ -59,6 +59,13 @@ export class Session {
     oSession.saveSoon()
     return oSession
   }
+  /** One that begins with its page already made. */
+  static startWith(sId: string, sName: string, oDoc: Doc, sLabel: string): Session {
+    void navigator.storage?.persist?.()
+    const oSession = new Session(sId, sName, Date.now(), new History([{ doc: oDoc, label: sLabel }]))
+    oSession.saveSoon()
+    return oSession
+  }
   static async open(sId: string): Promise<Session> {
     const oSaved = await getProject<SavedProject>(sId)
     if (!oSaved) throw new Error('Este proyecto ya no está en el dispositivo.')
@@ -155,6 +162,7 @@ export async function copyProject(oCard: Card): Promise<void> {
     await putPicture(mNames.get(sPicture)!, sId, oKept.note, oKept.bytes.slice().buffer)
   }
   const sName = `${oCard.name} copia`
-  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => renamePictures(oLayer, (sPicture) => mNames.get(sPicture) ?? sPicture)) }
+  const renamed = (sPicture: string): string => mNames.get(sPicture) ?? sPicture
+  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => renamePictures(oLayer, renamed)), steps: oSaved.history.steps.map((oStep) => (oStep.back?.kind === 'soft' ? { ...oStep, back: { ...oStep.back, picture: renamed(oStep.back.picture) } } : oStep)) }
   await putProject(sId, { ...oSaved, name: sName, created: Date.now(), history: oHistory }, { ...oCard, id: sId, name: sName, created: Date.now(), changed: Date.now() })
 }

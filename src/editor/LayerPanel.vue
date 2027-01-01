@@ -135,6 +135,12 @@ function pickPhotos(oEvent: Event): void {
   oInput.value = ''
 }
 // A layer that is no longer there, or cannot be placed, does not leave its controls behind
+/** A photo that is in a cell is placed from the tool of the collage. */
+function settle(): void {
+  const oOne = oLayer.value
+  if (oOne?.kind === 'photo' && oOne.cell) Object.assign(oDesk, { tool: 'grid', cell: oOne.cell, open: true })
+  else oDesk.layerView = 'place'
+}
 watch([oLayer, () => oLayer.value?.locked], () => {
   if (!oLayer.value || (oDesk.layerView === 'place' && (!isPlaced(oLayer.value) || oLayer.value.locked))) oDesk.layerView = 'list'
 })
@@ -173,7 +179,7 @@ watch([oLayer, () => oLayer.value?.locked], () => {
           <button v-else-if="!takesLight(oLayer)" type="button" @click="editInk(oLayer)">Editar</button>
           <button type="button" @click="oLayer.kind === 'text' ? editText(true) : (oDesk.layerView = 'mask')">{{ oLayer.kind === 'text' ? 'Detrás' : 'Máscara' }}</button>
           <button type="button" @click="oDesk.layerView = 'blend'">Mezcla</button>
-          <button type="button" :disabled="!isPlaced(oLayer) || oLayer.locked" @click="oDesk.layerView = 'place'">Colocar</button>
+          <button type="button" :disabled="!isPlaced(oLayer) || oLayer.locked" @click="settle">Colocar</button>
           <button type="button" @click="copy(oLayer)">Duplicar</button>
           <button type="button" :disabled="iPlace === doc.layers.length - 1" @click="oSession.edit(moveLayer(doc, oLayer.id, iPlace + 1), 'Subir la capa')">Subir</button>
           <button type="button" :disabled="!iPlace" @click="oSession.edit(moveLayer(doc, oLayer.id, iPlace - 1), 'Bajar la capa')">Bajar</button>

@@ -16,6 +16,35 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 vec3 bare(vec4 c) { return c.a > 0.0 ? min(c.rgb / c.a, 1.0) : vec3(0.0); }
 `
 
+/** The cell through which a layer is seen, when it is not seen whole. */
+const CELL = `
+uniform int uCorners;     // How many corners the cell has through which the layer is seen. None: all of it is
+uniform vec2 uCellAt[8];  // Where they are, in heights of the page
+uniform float uRound;
+uniform float uAspect;
+// How far a point is from the edge of the cell: less than nothing inside it
+float cellEdge(vec2 p) {
+  vec2 w = p - uCellAt[0];
+  float d = dot(w, w), s = 1.0;
+  for (int i = 0; i < uCorners; i++) {
+    vec2 a = uCellAt[i], b = uCellAt[i == 0 ? uCorners - 1 : i - 1];
+    vec2 e = b - a;
+    w = p - a;
+    vec2 q = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-9), 0.0, 1.0);
+    d = min(d, dot(q, q));
+    bvec3 c = bvec3(p.y >= a.y, p.y < b.y, e.x * w.y > e.y * w.x);
+    if (all(c) || all(not(c))) s = -s;
+  }
+  return s * sqrt(d) - uRound;
+}
+// How much of a point is inside it
+float throughCell(vec2 oPage) {
+  if (uCorners == 0) return 1.0;
+  vec2 oReal = vec2(oPage.x * uAspect, oPage.y);
+  return clamp(0.5 - cellEdge(oReal) / max(length(dFdx(oReal)), 1e-7), 0.0, 1.0);
+}
+`
+
 export const LAYER = `#version 300 es
 precision highp float;
 precision highp int;
@@ -35,6 +64,7 @@ uniform bool uInverse;
 uniform bool uOnPage;  // The mask belongs to the page and not to the layer
 uniform float uOpacity;
 uniform int uBlend;
+uniform bool uDirect;  // It only covers what is under it: the chip puts it on top, without going over the whole page
 
 uniform int uCover;       // 1: squares, 2: out of focus, 3: a colour
 uniform vec2 uCell;       // Size of each square, in fractions of the page
@@ -54,7 +84,7 @@ uniform vec2 uStep;    // A step of sharpening, in the layer
 uniform vec2 uGrid;    // How many grains fit
 uniform bool uHasBands;
 uniform vec3 uBands[8];
-${SHARED}
+${SHARED}${CELL}
 vec4 source(vec2 oOff) {
   if (uAdjusts) return texture(uBackdrop, vAt + oOff / uView.zw);
   return vec4(0.0);
@@ -234,7 +264,7 @@ vec4 picture(vec2 at) {
 vec4 near(vec2 at, vec2 oOff) { return uAdjusts ? source(oOff) : picture(at + oOff); }
 
 void main() {
-  vec4 oBack = texture(uBackdrop, vAt);
+  vec4 oBack = uDirect ? vec4(0.0) : texture(uBackdrop, vAt);
   vec3 oFlat = uInto * vec3(uView.xy + vAt * uView.zw, 1.0);
   vec2 oIn = oFlat.xy / oFlat.z;
   // How many pixels away the nearest edge is: a turned layer gets a clean one
@@ -243,6 +273,8 @@ void main() {
   float fStrength = oFlat.z > 0.0 ? clamp(min(oAway.x, oAway.y) + 0.502, 0.0, 1.0) : 0.0;
   if (fStrength <= 0.0) { oColor = oBack; return; }
   vec2 oPage = uView.xy + vAt * uView.zw;
+  fStrength *= throughCell(oPage);
+  if (fStrength <= 0.0) { oColor = oBack; return; }
   float fMask = texture(uMask, uOnPage ? oPage : oIn).r;
   if (uCover == 1) {
     // Each square is covered whole or not at all, and it is if anything in it is
@@ -291,6 +323,7 @@ void main() {
     return;
   }
   float fOver = oOwn.a * fStrength;
+  if (uDirect) { oColor = vec4(oFace * fOver, fOver); return; }
   oFace = mix(oFace, blend(oUnder, oFace), oBack.a);
   oColor = vec4(oBack.rgb * (1.0 - fOver) + oFace * fOver, oBack.a + fOver * (1.0 - oBack.a));
 }`
@@ -309,7 +342,7 @@ uniform vec4 uView;
 uniform mat3 uInto;
 uniform float uSquare;  // Side of the squares behind what is see-through
 uniform vec3 uStage;
-
+${CELL}
 void main() {
   oColor = texture(uLayer, vAt);
   if (!uScreen) return;
@@ -324,7 +357,7 @@ void main() {
     vec2 oIn = uOnPage ? oSpot : oFlat.xy / oFlat.z;
     float fMask = texture(uMask, oIn).r;
     bool bIn = all(greaterThanEqual(oIn, vec2(0.0))) && all(lessThanEqual(oIn, vec2(1.0)));
-    if (bIn) c = mix(c, vec3(1.0, 0.31, 0.66), 0.55 * (uInverse ? fMask : 1.0 - fMask));
+    if (bIn) c = mix(c, vec3(1.0, 0.31, 0.66), 0.55 * throughCell(oSpot) * (uInverse ? fMask : 1.0 - fMask));
   }
   oColor = vec4(mix(uStage, c, fInside), 1.0);
 }`

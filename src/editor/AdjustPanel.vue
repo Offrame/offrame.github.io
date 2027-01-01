@@ -6,6 +6,7 @@ import { PLAIN, type Recipe } from '../engine/recipe'
 import { changeLayer } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import Ruler from '../ui/Ruler.vue'
+import ToAll from './ToAll.vue'
 import { CONTROLS, FAMILIES, isTouched, LINES, useDesk, usePreview, useSession, type Control } from './desk'
 
 const oSession = useSession()
@@ -64,7 +65,7 @@ watch(oLayer, (oNow, oWas) => {
       </div>
 
       <template v-if="oDesk.wide">
-        <p v-if="sWhom" class="whom">{{ sWhom }}</p>
+        <div v-if="sWhom" class="whose"><p class="whom">{{ sWhom }}</p><ToAll what="recipe" /></div>
         <div v-for="oOne in oGroup.controls" :key="oOne.id" class="line">
           <span>{{ oOne.name }}</span>
           <Ruler :label="oOne.name" :value="oRecipe[oOne.id]" :min="oOne.min" @change="set(oOne, $event)" @done="oSession.settle()" />
@@ -86,7 +87,7 @@ watch(oLayer, (oNow, oWas) => {
           </button>
           <button v-if="isTouched(oRecipe, oGroup)" type="button" class="back" @click="resetGroup"><b><Icon name="undo" :size="20" /></b><span>Restablecer</span></button>
         </div>
-        <p class="now"><span v-if="sWhom" class="whom">{{ sWhom }}</span><span>{{ oControl.name }}</span><b>{{ signed(oRecipe[oControl.id]) }}</b></p>
+        <p class="now"><span v-if="sWhom" class="whom">{{ sWhom }}</span><span>{{ oControl.name }}</span><b>{{ signed(oRecipe[oControl.id]) }}</b><ToAll what="recipe" class="all" /></p>
         <div class="long"><Ruler :key="oControl.id" :label="oControl.name" :value="oRecipe[oControl.id]" :min="oControl.min" @change="set(oControl, $event)" @done="oSession.settle()" /></div>
       </template>
     </template>
@@ -135,6 +136,8 @@ watch(oLayer, (oNow, oWas) => {
 .wheel { width: 24px; height: 24px; border-radius: 50%; background: conic-gradient(#f2554e, #ecd046, #5cc35c, #45c6c6, #4b82ee, #9562e8, #e65cb8, #f2554e); }
 .now { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; height: 30px; margin-top: 6px; font-size: 0.9375rem; color: var(--ink-soft); }
 .now b { min-width: 30px; color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+.now .all { position: absolute; right: 14px; }
+.whose { display: flex; align-items: center; justify-content: space-between; min-height: 34px; }
 .now .whom { position: absolute; left: var(--edge); max-width: 28%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); }
 .long { display: flex; padding: 0 14px; }
 

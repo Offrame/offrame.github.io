@@ -3,7 +3,7 @@
    what can be seen from outside is how many things there are and what they weigh. */
 
 const BASE = 'offrame'
-const SHELVES = ['keys', 'cards', 'projects', 'pictures', 'filters', 'styles', 'fonts'] as const
+const SHELVES = ['keys', 'cards', 'projects', 'pictures', 'filters', 'styles', 'fonts', 'layouts'] as const
 type Shelf = (typeof SHELVES)[number]
 export interface Sealed {
   iv: Uint8Array<ArrayBuffer>
@@ -24,7 +24,7 @@ const finish = (oDeal: IDBTransaction): Promise<void> =>
 let oOpening: Promise<IDBDatabase> | undefined
 function open(): Promise<IDBDatabase> {
   return (oOpening ??= new Promise<IDBDatabase>((fnDone, fnFail) => {
-    const oAsk = indexedDB.open(BASE, 3)
+    const oAsk = indexedDB.open(BASE, 4)
     oAsk.onupgradeneeded = () => {
       for (const sShelf of SHELVES) {
         if (oAsk.result.objectStoreNames.contains(sShelf)) continue
@@ -131,7 +131,7 @@ export async function getProject<T>(sId: string): Promise<T | null> {
 }
 export const allCards = <T>(): Promise<T[]> => allOf<T>('cards')
 /** What the person makes or brings to use in any project. */
-export type OwnShelf = 'filters' | 'styles' | 'fonts'
+export type OwnShelf = 'filters' | 'styles' | 'fonts' | 'layouts'
 export const allOwn = <T>(sShelf: OwnShelf): Promise<T[]> => allOf<T>(sShelf)
 export async function putOwn(sShelf: OwnShelf, sId: string, oNote: unknown, oBytes?: ArrayBuffer): Promise<void> {
   const oKept = await keep(sId, sId, oNote, oBytes)

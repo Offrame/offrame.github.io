@@ -4,9 +4,11 @@ import { tryWide } from './engine/colour'
 import { WHOLE } from './engine/recipe'
 import { Renderer } from './engine/renderer'
 import { SILENT } from './engine/tone'
+import { newCollage, type Ready } from './collage/collage'
+import { MOST_CELLS } from './collage/grid'
 import { newId } from './project/model'
 import { loadFonts } from './project/own-fonts'
-import { projectName, takePhoto } from './project/photos'
+import { collageName, projectName, takePhoto } from './project/photos'
 import { Session } from './project/session'
 import EditorScreen from './screens/EditorScreen.vue'
 import LabScreen from './screens/LabScreen.vue'
@@ -57,6 +59,18 @@ const startWith = (oFile: File): Promise<void> =>
     oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
     return Session.start(sId, projectName(oFile.name), oPicture)
   })
+const startCollage = (aFiles: File[]): Promise<void> =>
+  open(async () => {
+    const sId = newId()
+    const aPhotos: Ready[] = []
+    for (const oFile of aFiles.slice(0, MOST_CELLS)) {
+      const oPicture = await takePhoto(oFile, newId(), sId, false)
+      oPicture.kept.catch(() => say('No se ha podido guardar una de las fotos. ¿Queda sitio en el dispositivo?', true))
+      aPhotos.push({ picture: oPicture.id, ratio: oPicture.note.w / oPicture.note.h, lively: oPicture.note.lively })
+    }
+    if (aFiles.length > MOST_CELLS) say(`Caben ${MOST_CELLS} fotos: se han cogido las primeras`)
+    return Session.startWith(sId, collageName(), newCollage(aPhotos), 'Hacer el collage')
+  })
 function leaveEditor(): void {
   go('menu')
   oSession.value = null
@@ -72,7 +86,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <MenuScreen v-if="sScreen === 'menu'" :opening="bOpening" @photo="startWith" @open="(sId) => open(() => Session.open(sId))" @go="go" />
+  <MenuScreen v-if="sScreen === 'menu'" :opening="bOpening" @photo="startWith" @collage="startCollage" @open="(sId) => open(() => Session.open(sId))" @go="go" />
   <ProjectsScreen v-else-if="sScreen === 'projects'" @open="(sId) => open(() => Session.open(sId))" @leave="go('menu')" />
   <PrivacyScreen v-else-if="sScreen === 'privacy'" @leave="go('menu')" @lab="go('lab')" />
   <LabScreen v-else-if="sScreen === 'lab'" @leave="go('privacy')" />

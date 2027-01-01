@@ -1,7 +1,8 @@
 /* Draws layers with the graphics chip. It keeps no picture of its own: whoever asks owns the textures. */
 
+import { inset, spotsOf, type Shape } from '../collage/grid'
 import { widen } from './colour'
-import { BLENDS, intoLayer, WHOLE, type Blend, type Box, type Stand } from './recipe'
+import { BLENDS, CORNERS, follow, intoLayer, ontoDoc, WHOLE, type Blend, type Box, type Spot, type Stand } from './recipe'
 import { BLUR, LAYER, MEASURE, SHOW, SPLIT, VERTEX } from './shaders'
 import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
@@ -19,6 +20,8 @@ const coverReach = (oCover: Cover): number => (oCover.kind === 'mosaic' ? cellOf
 /** What a layer has to know of what surrounds each point before it is painted: how far it has to look, or nothing. */
 export const reachAround = ({ tone: oTone, cover: oCover }: Look): number => (oCover ? (oCover.kind === 'solid' ? 0 : coverReach(oCover)) : looksAround(oTone) ? 1 : 0)
 export interface Look extends Stand {
+  /** What it is seen through: a shape with straight sides, in heights of the page, whose corners may be round. */
+  clip?: Shape
   cover?: Cover
   opacity: number
   blend: Blend
@@ -61,6 +64,7 @@ interface Program {
   program: WebGLProgram
   at: (sName: string) => WebGLUniformLocation | null
 }
+const MOST_CORNERS = 8
 /** Longest side of the small copy on which the surroundings are worked out. */
 export const SMALL = 400
 
@@ -229,11 +233,9 @@ export class Renderer {
       let oAround = oDrawn.around
       const bOwn = !oDrawn.texture && !oAround && reachAround(oDrawn.look) > 0
       if (bOwn && oSmallFrom) oAround = this.around(oSmallFrom.texture, oSmallFrom.w, oSmallFrom.h, reachAround(oDrawn.look))
-      this.lay(oDrawn, oAround, oFrom, oTo, oView, fAspect)
-      ;[oFrom, oTo] = [oTo, oFrom]
+      if (this.lay(oDrawn, oAround, oFrom, oTo, oView, fAspect)) [oFrom, oTo] = [oTo, oFrom]
       if (oSmallFrom && oSmallTo && iLayer < iLast) {
-        this.lay(oDrawn, oAround, oSmallFrom, oSmallTo, WHOLE, fAspect)
-        ;[oSmallFrom, oSmallTo] = [oSmallTo, oSmallFrom]
+        if (this.lay(oDrawn, oAround, oSmallFrom, oSmallTo, WHOLE, fAspect)) [oSmallFrom, oSmallTo] = [oSmallTo, oSmallFrom]
       }
       if (bOwn) this.forgetAround(oAround)
     })
@@ -256,15 +258,38 @@ export class Renderer {
     return this.aSmall
   }
 
-  private lay(oDrawn: Drawn, oAround: Around | undefined, oFrom: Sheet, oTo: Sheet, oView: Box, fAspect: number): void {
+  /** Where a layer falls on a sheet, in dots of it, with a little around. Nothing when it falls outside. */
+  private reach({ clip: oClip, ...oLook }: Look, oSheet: Sheet, oView: Box, fAspect: number): [number, number, number, number] | null {
+    const oPath = ontoDoc(oLook, fAspect)
+    const aX = [0, oSheet.w]
+    const aY = [0, oSheet.h]
+    const hold = (aSpots: Spot[]): void => {
+      const aAcross = aSpots.map(({ x }) => ((x - oView.x) / oView.w) * oSheet.w)
+      const aDown = aSpots.map(({ y }) => ((y - oView.y) / oView.h) * oSheet.h)
+      aX[0] = Math.max(aX[0], Math.floor(Math.min(...aAcross)) - 2)
+      aX[1] = Math.min(aX[1], Math.ceil(Math.max(...aAcross)) + 2)
+      aY[0] = Math.max(aY[0], Math.floor(Math.min(...aDown)) - 2)
+      aY[1] = Math.min(aY[1], Math.ceil(Math.max(...aDown)) + 2)
+    }
+    // A sheet that leans may go past the horizon, where there are no corners
+    if (CORNERS.every(([fX, fY]) => oPath[6] * fX + oPath[7] * fY + oPath[8] > 0.02)) hold(CORNERS.map(([fX, fY]) => follow(oPath, fX, fY)))
+    if (oClip) hold(spotsOf(oClip.points).map(({ x, y }) => ({ x: x / fAspect, y })))
+    return aX[1] > aX[0] && aY[1] > aY[0] ? [aX[0], aY[0], aX[1] - aX[0], aY[1] - aY[0]] : null
+  }
+  /** Puts a layer on top of what there is. Says whether the result is in the other sheet. */
+  private lay(oDrawn: Drawn, oAround: Around | undefined, oFrom: Sheet, oTo: Sheet, oView: Box, fAspect: number): boolean {
     const oGl = this.gl
     const { texture: oTexture, look: oLook, part: oPart = WHOLE } = oDrawn
     const { tone: oTone } = oLook
     const { program: oProgram, at } = this.program(LAYER)
     oGl.useProgram(oProgram)
-    oGl.bindFramebuffer(oGl.FRAMEBUFFER, oTo.frame)
+    // One that only covers goes straight on top, and only where it is: with many of them it is what makes the difference
+    const bDirect = !!oTexture && oLook.blend === 'normal'
+    const aReach = bDirect && this.reach(oLook, oFrom, oView, fAspect)
+    if (bDirect && !aReach) return false
+    oGl.bindFramebuffer(oGl.FRAMEBUFFER, bDirect ? oFrom.frame : oTo.frame)
     oGl.viewport(0, 0, oTo.w, oTo.h)
-    const aUnits: [string, WebGLTexture][] = [['uBackdrop', oFrom.texture], ['uLayer', oTexture ?? this.oFull], ['uMask', this.oFull], ['uAround', oAround?.zones ?? this.oFull], ['uSoft', oAround?.soft ?? this.oFull], ['uCurve', this.oCurve]]
+    const aUnits: [string, WebGLTexture][] = [['uBackdrop', bDirect ? this.oFull : oFrom.texture], ['uLayer', oTexture ?? this.oFull], ['uMask', this.oFull], ['uAround', oAround?.zones ?? this.oFull], ['uSoft', oAround?.soft ?? this.oFull], ['uCurve', this.oCurve]]
     if (oTone.curve && oTone.curve !== this.aCurve) {
       this.hold(5, this.oCurve)
       oGl.texImage2D(oGl.TEXTURE_2D, 0, oGl.RGBA16F, CURVE_STEPS, 1, 0, oGl.RGBA, oGl.FLOAT, oTone.curve)
@@ -281,6 +306,7 @@ export class Renderer {
     oGl.uniform4f(at('uPart'), oPart.x, oPart.y, oPart.w, oPart.h)
     oGl.uniform1f(at('uOpacity'), oLook.opacity)
     oGl.uniform1i(at('uBlend'), BLENDS.indexOf(oLook.blend))
+    oGl.uniform1i(at('uDirect'), bDirect ? 1 : 0)
     const { cover: oCover } = oLook
     oGl.uniform1i(at('uCover'), oCover ? ['mosaic', 'blur', 'solid'].indexOf(oCover.kind) + 1 : 0)
     if (oCover) {
@@ -291,7 +317,27 @@ export class Renderer {
     const bSilent = isSilent(oTone)
     oGl.uniform1i(at('uSilent'), bSilent ? 1 : 0)
     if (!bSilent) this.dial(at, oTone, oLook.span ?? spanOf(oLook.box.w * fAspect, oLook.box.h), !!oAround)
+    if (aReach) {
+      oGl.enable(oGl.BLEND)
+      oGl.blendFunc(oGl.ONE, oGl.ONE_MINUS_SRC_ALPHA)
+      oGl.enable(oGl.SCISSOR_TEST)
+      oGl.scissor(...aReach)
+    }
     oGl.drawArrays(oGl.TRIANGLE_STRIP, 0, 4)
+    if (aReach) {
+      oGl.disable(oGl.BLEND)
+      oGl.disable(oGl.SCISSOR_TEST)
+    }
+    return !bDirect
+  }
+  private clip(at: Program['at'], oShape: Shape | undefined, fAspect: number): void {
+    // Made smaller first and then round on the outside, it ends up of its size
+    const aPoints = oShape && ((oShape.round && inset(oShape.points, () => oShape.round)) || oShape.points)
+    this.gl.uniform1i(at('uCorners'), aPoints ? Math.min(MOST_CORNERS, aPoints.length / 2) : 0)
+    if (!aPoints) return
+    this.gl.uniform2fv(at('uCellAt'), new Float32Array(aPoints.slice(0, MOST_CORNERS * 2)))
+    this.gl.uniform1f(at('uRound'), oShape.round)
+    this.gl.uniform1f(at('uAspect'), fAspect)
   }
   private dial(at: Program['at'], oTone: Tone, [fAcross, fDown]: [number, number], bAround: boolean): void {
     const oGl = this.gl
@@ -345,7 +391,8 @@ export class Renderer {
     this.gl.bindTexture(this.gl.TEXTURE_2D, oTexture)
   }
   /** Where a layer is and what part of it is hidden. */
-  private place(at: Program['at'], { look: oLook, mask: oMask }: { look: Stand; mask?: Drawn['mask'] }, fAspect: number): void {
+  private place(at: Program['at'], { look: oLook, mask: oMask }: { look: Stand & Pick<Look, 'clip'>; mask?: Drawn['mask'] }, fAspect: number): void {
+    this.clip(at, oLook.clip, fAspect)
     const [a, b, c, d, e, f, g, h, i] = intoLayer(oLook, fAspect)
     this.gl.uniformMatrix3fv(at('uInto'), false, [a, d, g, b, e, h, c, f, i])
     this.hold(2, oMask?.texture ?? this.oFull)

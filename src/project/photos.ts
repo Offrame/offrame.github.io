@@ -26,14 +26,16 @@ const mOnTheWay = new Map<string, Blob>()
 /** And what is already open: the first to ask for it takes it, so that no photo is opened twice. */
 const mOpen = new Map<string, ImageBitmap>()
 
-export async function takePhoto(oFile: File, sId: string, sOwner: string): Promise<FreshPicture> {
+/** `bOpen` keeps it open for whoever is going to use it at once. With several, that would be too much for a phone. */
+export async function takePhoto(oFile: File, sId: string, sOwner: string, bOpen = true): Promise<FreshPicture> {
   const oBitmap = await createImageBitmap(oFile).catch(() => {
     throw new Error(/\.hei[cf]$/i.test(oFile.name) ? 'Este navegador no sabe abrir fotos HEIC. Pásala a JPG o ábrela en el iPhone.' : 'Este archivo no se puede abrir como foto.')
   })
   const oBytes = await oFile.arrayBuffer()
   const oNote: PictureNote = { type: oFile.type || 'image/jpeg', w: oBitmap.width, h: oBitmap.height, facts: readFacts(new Uint8Array(oBytes)), lively: isLively(new Uint8Array(oBytes)) }
   mOnTheWay.set(sId, oFile)
-  mOpen.set(sId, oBitmap)
+  if (bOpen) mOpen.set(sId, oBitmap)
+  else oBitmap.close()
   const oKept = putPicture(sId, sOwner, oNote, oBytes).finally(() => mOnTheWay.delete(sId))
   return { id: sId, note: oNote, kept: oKept }
 }
@@ -59,6 +61,7 @@ const ENDINGS: Record<PhotoOutput['type'], string> = { 'image/jpeg': 'jpg', 'ima
 /** A name that every system accepts. */
 export const fileName = (sName: string, sType: PhotoOutput['type']): string => `${sName.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 80) || 'Foto'}.${ENDINGS[sType]}`
 /** What iOS calls every photo says nothing: the day does. */
+export const collageName = (oNow = new Date()): string => `Collage del ${oNow.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`
 export function projectName(sFile: string, oNow = new Date()): string {
   const sBare = sFile.replace(/\.[^.]+$/, '').trim()
   if (sBare && !/^(image|foto|photo|img)?[\s_-]*$/i.test(sBare)) return sBare.slice(0, 60)

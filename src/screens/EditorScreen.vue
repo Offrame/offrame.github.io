@@ -7,7 +7,8 @@ import CurveBox from '../editor/CurveBox.vue'
 import CutPanel from '../editor/CutPanel.vue'
 import CutStage from '../editor/CutStage.vue'
 import DrawPanel from '../editor/DrawPanel.vue'
-import { canMove, setDesk, TOOLS, type ToolId } from '../editor/desk'
+import CollagePanel from '../editor/CollagePanel.vue'
+import { canMove, setDesk, toolsOf, type ToolId } from '../editor/desk'
 import ErasePanel from '../editor/ErasePanel.vue'
 import ExportSheet from '../editor/ExportSheet.vue'
 import FilterPanel from '../editor/FilterPanel.vue'
@@ -38,7 +39,8 @@ const bDropping = ref(false)
 // The graphics chip may be taken away while the app is in the background: a new stage asks for it again
 const iLife = ref(0)
 
-const oTool = computed(() => TOOLS.find(({ id: sId }) => sId === oDesk.tool)!)
+const aTools = computed(() => toolsOf(oSession.doc.value))
+const oTool = computed(() => aTools.value.find(({ id: sId }) => sId === oDesk.tool)!)
 function choose(sTool: ToolId): void {
   const bSame = oDesk.open && oDesk.tool === sTool
   // Going to something else says yes to the crop: it can be undone, and losing it could not
@@ -287,6 +289,7 @@ onBeforeUnmount(() => {
     <div v-show="oDesk.open && (!oDesk.writing || oDesk.wide)" class="panel">
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
       <CutPanel v-else-if="oDesk.cut" @done="endCut" />
+      <CollagePanel v-else-if="oDesk.tool === 'grid'" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
       <TextPanel v-else-if="oDesk.tool === 'text'" />
       <DrawPanel v-else-if="oDesk.tool === 'draw'" />
@@ -301,7 +304,7 @@ onBeforeUnmount(() => {
     </div>
 
     <nav v-show="!oDesk.writing || oDesk.wide" aria-label="Herramientas">
-      <button v-for="oOne in TOOLS.filter(({ id }) => !oDesk.wide || id !== 'layers')" :key="oOne.id" type="button" :class="{ shut: oOne.later }" :aria-label="oOne.later ? `${oOne.name}, todavía no disponible` : oOne.name" :aria-pressed="oDesk.open && oOne.id === oDesk.tool" :aria-expanded="oDesk.open && oOne.id === oDesk.tool" @click="choose(oOne.id)">
+      <button v-for="oOne in aTools.filter(({ id }) => !oDesk.wide || id !== 'layers')" :key="oOne.id" type="button" :class="{ shut: oOne.later }" :aria-label="oOne.later ? `${oOne.name}, todavía no disponible` : oOne.name" :aria-pressed="oDesk.open && oOne.id === oDesk.tool" :aria-expanded="oDesk.open && oOne.id === oDesk.tool" @click="choose(oOne.id)">
         <Icon :name="oOne.icon" :size="23" :weight="oDesk.open && oOne.id === oDesk.tool ? 2.3 : 1.7" />
         <span>{{ oOne.name }}</span>
       </button>
