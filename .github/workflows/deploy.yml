@@ -1,4 +1,4 @@
-# Builds the app and publishes it to GitHub Pages on every push to main.
+# Builds the app, tries it in several machines at once and publishes it to GitHub Pages on every push to main.
 # One-time setup: Settings → Pages → Source: "GitHub Actions".
 name: Deploy
 
@@ -27,34 +27,50 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # The models of artificial intelligence, each one with its mark checked
+      - uses: actions/cache@v6
+        with:
+          path: |
+            public/ai/*.wasm
+            public/ai/words.json
+            public/ai/hear-*
+          key: models-${{ hashFiles('src/ai/models.ts') }}
+      - run: node scripts/models.ts
       - run: npm run build
-      - run: pip install --quiet --break-system-packages playwright pillow
-      - name: Servers for the checks
-        run: |
-          npx vite preview --port 4175 &
-          npx vite --port 4176 &
-          for iPort in 4175 4176; do curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://localhost:$iPort/; done
-      # Nothing is published if the page tries to reach any other site, or if what it keeps can be read
-      - name: Privacy
-        run: python3 scripts/privacy.py
-      - name: New versions wait for permission
-        run: python3 scripts/versions.py
-      - name: Access
-        run: python3 scripts/access.py
-      - name: Drawing engine
-        run: python3 scripts/engine.py
-      - name: Whole journey
-        run: python3 scripts/journey.py src/assets/menu/cumbre.webp
-      - name: Whole journey of a collage
-        run: python3 scripts/collage.py
-      - name: Whole journey of a collage with videos
-        run: python3 scripts/movie.py
+      # The checks take exactly what is going to be published
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
-  deploy:
+  # Nothing is published if one of them fails: if the page tries to reach any other site, or if what it keeps can be read, to begin with
+  check:
     needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        what: [privacy.py, versions.py, access.py, engine.py, journey.py src/assets/menu/cumbre.webp, collage.py, movie.py, ai.py]
+    name: ${{ matrix.what }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: pip install --quiet --break-system-packages playwright pillow
+      - uses: actions/download-artifact@v8
+        with:
+          name: github-pages
+      - run: mkdir dist && tar -xf artifact.tar -C dist && rm artifact.tar
+      - name: Servers
+        run: |
+          npx vite preview --port 4175 &
+          npx vite --port 4176 &
+          for iPort in 4175 4176; do curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://localhost:$iPort/; done
+      - run: python3 scripts/${{ matrix.what }}
+
+  deploy:
+    needs: check
     runs-on: ubuntu-latest
     environment:
       name: github-pages

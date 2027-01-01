@@ -52,6 +52,16 @@ with sync_playwright() as p:
         check('Exportar')
         oContext.close()
 
+    oContext = oBrowser.new_context(viewport={'width': 430, 'height': 874}, bypass_csp=True, locale='es-ES')
+    oPage = oContext.new_page()
+    oPage.goto(PAGE)
+    oPage.evaluate(CHECKER)
+    for sWhere, sButton in (('Privacidad', 'Privacidad y ajustes'), ('Pruebas de IA', 'Abrir las pruebas')):
+        oPage.get_by_role('button', name=sButton).first.click()
+        oPage.wait_for_timeout(800)
+        aWrong.extend(f'{sWhere}: {sOne}' for sOne in oPage.evaluate(CHECK))
+    oContext.close()
+
     tour({'width': 430, 'height': 874}, False)
     tour({'width': 430, 'height': 874}, True)
     tour({'width': 1300, 'height': 840}, True)

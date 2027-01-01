@@ -8,3 +8,7 @@ __pycache__/
 *.HEIC
 *.mov
 *.MOV
+# They are gathered by scripts/models.ts when the app is built
+public/ai/*.wasm
+public/ai/words.json
+public/ai/hear-*

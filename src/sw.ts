@@ -2,6 +2,7 @@
 /* Keeps the app on the device, so that it opens with no connection, and guards the door to new versions:
    one that the person has not accepted refuses to be installed, and the one they have goes on working. */
 
+import { MODEL_SHELF } from './ai/shelf-name'
 import { CHANGES, since } from './changes'
 import { APPROVED, NOTES, OFFERED, readNote, writeNote, type Offer } from './lib/version-notes'
 
@@ -42,7 +43,7 @@ self.addEventListener('activate', (oEvent) => {
   const activate = async (): Promise<void> => {
     await writeNote(APPROVED, { version: VERSION, name: CHANGES[0].name })
     await (await caches.open(NOTES)).delete(OFFERED)
-    for (const sName of await caches.keys()) if (sName !== SHELF && sName !== NOTES) await caches.delete(sName)
+    for (const sName of await caches.keys()) if (sName !== SHELF && sName !== NOTES && sName !== MODEL_SHELF) await caches.delete(sName)
     await self.clients.claim()
   }
   oEvent.waitUntil(activate())
@@ -59,7 +60,7 @@ self.addEventListener('fetch', (oEvent) => {
     if (oKept) return oKept
     const oAnswer = await fetch(oRequest)
     // What only some devices need is not fetched with the rest: it is kept when it is asked for
-    if (oAnswer.ok && oRequest.url.endsWith('.wasm')) await oShelf.put(oRequest, oAnswer.clone())
+    if (oAnswer.ok && oRequest.url.endsWith('.wasm') && !oRequest.url.includes('/ai/')) await oShelf.put(oRequest, oAnswer.clone())
     return oAnswer
   }
   oEvent.respondWith(answer())

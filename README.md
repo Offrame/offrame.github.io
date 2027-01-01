@@ -19,6 +19,7 @@ Editor de fotos con capas que funciona sin conexión y no envía nada a ningún 
 
 ```sh
 npm install
+npm run models
 npm run dev
 npm test
 ```
@@ -33,4 +34,14 @@ GitHub Actions no publica si falla alguna de estas pruebas:
 - `scripts/journey.py foto.jpg`: el recorrido completo de una persona con una foto.
 - `scripts/collage.py`: y el de una persona con un collage.
 - `scripts/movie.py`: y con vídeos dentro: lo que se ve, lo que se oye y lo que sale.
+- `scripts/ai.py`: las pruebas de inteligencia artificial, sin conexión: entiende, sigue, y lo que se pega en un chat no cuenta nada.
 - `scripts/access.py`: nombres, contraste y orden en todas las herramientas, y que ningún panel mueva la foto.
+
+## Inteligencia artificial
+
+Trabaja dentro del dispositivo, en una sala cerrada (`src/box/`, montada por `scripts/room.ts`):
+
+- Es una página sin dirección propia dentro de un `iframe` con `sandbox`. No puede ver la app, ni sus proyectos, ni su propia web, y su política de seguridad no le deja pedir nada a nadie.
+- La política de la app lleva la huella SHA-256 del código de la sala. Si cambia una letra, el navegador no lo ejecuta.
+- Los modelos salen de la propia web de la app, se comprueba la huella de cada uno (`src/ai/models.ts`) y se le entregan a la sala. De ella solo sale lo que se le ha pedido.
+- `scripts/models.ts` reúne los modelos al montar la app, y `scripts/edgetam.py` es el que pasó EdgeTAM a ONNX.

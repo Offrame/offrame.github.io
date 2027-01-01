@@ -44,6 +44,9 @@ with sync_playwright() as p:
     oPage.evaluate('navigator.serviceWorker.ready')
     oPage.wait_for_timeout(800)
 
+    # The models weigh hundreds of megas: another version of the app does not make anyone bring them again
+    oPage.evaluate("async () => (await caches.open('offrame-models')).put('/ai/prueba', new Response('modelo'))")
+
     publish('dos')
     oPage.reload()
     expect(oPage.get_by_role('region', name='Versión nueva')).to_be_visible(timeout=15_000)
@@ -66,6 +69,7 @@ with sync_playwright() as p:
     oContext.set_offline(True)
     oPage.reload()
     expect(oPage).to_have_title('Offrame dos')
+    assert oPage.evaluate("async () => (await (await caches.open('offrame-models')).match('/ai/prueba'))?.text()") == 'modelo', 'The models are lost'
     print('It comes in when it is accepted, and it also opens with no connection')
     oBrowser.close()
 print('OK')

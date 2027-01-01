@@ -4,5 +4,5 @@
     "target": "ES2023", "lib": ["ES2023"], "module": "ESNext", "moduleResolution": "bundler",
     "types": ["node"], "strict": true, "noEmit": true, "allowImportingTsExtensions": true, "skipLibCheck": true
   },
-  "include": ["vite.config.ts", "src/config.ts"]
+  "include": ["vite.config.ts", "src/config.ts", "scripts/*.ts"]
 }

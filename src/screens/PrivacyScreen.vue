@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { forgetModels } from '../ai/shelf'
 import { CHANGES } from '../changes'
 import { network } from '../lib/network'
 import { acceptVersion, lookForVersion, version } from '../lib/version'
@@ -12,7 +13,7 @@ import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import { say, sayError } from '../ui/notice'
 
-const emit = defineEmits<{ leave: []; lab: [] }>()
+const emit = defineEmits<{ leave: []; lab: []; ai: [] }>()
 const iProjects = ref(0)
 const iSpace = ref(0)
 const bSure = ref(false)
@@ -27,6 +28,7 @@ const sSpace = computed(() => (iSpace.value < 1e9 ? `${Math.max(1, Math.round(iS
 async function wipe(): Promise<void> {
   try {
     await dropEverything()
+    await forgetModels()
     dropFonts()
     copied.value = null
     localStorage.clear()
@@ -60,7 +62,7 @@ const TERMS = [
   ['De quién es el resultado', 'Tuyo. La app no pide ni obtiene ningún derecho sobre tus fotos, tus vídeos o lo que crees con ellos.'],
   ['Qué te corresponde a ti', 'Tú decides qué editas y qué haces después con ello. Eres responsable de tener permiso para usar las imágenes, la música y las fuentes que añadas, de respetar a las personas que aparecen y de cumplir la ley al compartir el resultado.'],
   ['Sin garantía', 'La app puede fallar o perder un proyecto, así que conserva siempre tus originales. Hasta donde lo permita la ley, quien la hizo no responde de los daños por usarla ni de lo que otras personas creen con ella.'],
-  ['La única conexión', 'La app se descarga y se actualiza desde GitHub Pages, que registra la dirección IP de quien visita la página. GitHub no recibe tus fotos ni tus vídeos.'],
+  ['La única conexión', 'La app, sus actualizaciones y los modelos de inteligencia artificial se descargan de GitHub Pages, que registra la dirección IP de quien visita la página. GitHub no recibe tus fotos ni tus vídeos.'],
 ]
 const GESTURES = [
   ['Un toque', 'elegir una capa'], ['Dos toques', 'ampliar, y volver a verla entera'], ['Dos toques en un texto', 'escribirlo'], ['Toque en la herramienta abierta', 'cerrarla'], ['Dos dedos', 'ampliar la foto, o girar y cambiar de tamaño la capa'],
@@ -108,8 +110,14 @@ const GESTURES = [
 
     <section>
       <h2>Fuentes</h2>
-      <p>Las que lleva la app son libres: puedes usarlas en lo que quieras. De las que añadas tú, mira su licencia. Aquí está también la del lector de fotos HEIC.</p>
+      <p>Las que lleva la app son libres: puedes usarlas en lo que quieras. De las que añadas tú, mira su licencia. Aquí están también la del lector de fotos HEIC y las de la inteligencia artificial.</p>
       <button type="button" class="act" @click="showLicences">Ver las licencias</button>
+    </section>
+
+    <section>
+      <h2>Prueba la inteligencia artificial</h2>
+      <p>Subtítulos, recortes que siguen el movimiento y más resolución, para decidir si entran en el editor de vídeo. Trabaja dentro del dispositivo, en un sitio sin salida a internet.</p>
+      <button type="button" class="act" @click="emit('ai')">Abrir las pruebas</button>
     </section>
 
     <section>
@@ -120,7 +128,7 @@ const GESTURES = [
 
     <Dialog v-if="sLicences" title="Licencias" @close="sLicences = ''"><pre>{{ sLicences }}</pre></Dialog>
     <Dialog v-if="bSure" title="Borrar todo" @close="bSure = false">
-      <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, tus plantillas, filtros, estilos y fuentes, la clave que lo cifra todo y los resultados de la prueba. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
+      <p>Se borran {{ iProjects === 1 ? 'el proyecto' : `los ${iProjects} proyectos` }}, las fotos que guardan, tus plantillas, filtros, estilos y fuentes, la clave que lo cifra todo, los modelos de inteligencia artificial y los resultados de las pruebas. No se puede recuperar. Las fotos de tu galería no se tocan.</p>
       <button type="button" class="act bad" @click="wipe">Borrar todo para siempre</button>
       <button type="button" class="act" @click="bSure = false">Cancelar</button>
     </Dialog>

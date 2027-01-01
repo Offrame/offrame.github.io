@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { tryWide } from './engine/colour'
 import { WHOLE } from './engine/recipe'
 import { Renderer } from './engine/renderer'
@@ -21,7 +21,10 @@ import TemplatesScreen from './screens/TemplatesScreen.vue'
 import { calm } from './ui/calm'
 import { notice, say, sayError, waited } from './ui/notice'
 
-type Screen = 'menu' | 'projects' | 'templates' | 'privacy' | 'lab' | 'editor'
+/** It brings the tests and the rooms of the artificial intelligence, which are not needed for anything else. */
+const AiScreen = defineAsyncComponent(() => import('./screens/AiScreen.vue'))
+
+type Screen = 'menu' | 'projects' | 'templates' | 'privacy' | 'lab' | 'ai' | 'editor'
 const sScreen = ref<Screen>('menu')
 const oSession = shallowRef<Session | null>(null)
 /** Asked before the first photo is opened: whether the colours of a phone come through whole. */
@@ -94,8 +97,9 @@ onMounted(() => {
   <MenuScreen v-if="sScreen === 'menu'" :opening="bOpening" @photo="startWith" @collage="startCollage" @open="(sId) => open(() => Session.open(sId))" @go="go" />
   <ProjectsScreen v-else-if="sScreen === 'projects'" @open="(sId) => open(() => Session.open(sId))" @leave="go('menu')" />
   <TemplatesScreen v-else-if="sScreen === 'templates'" :opening="bOpening" @use="startFrom" @leave="go('menu')" />
-  <PrivacyScreen v-else-if="sScreen === 'privacy'" @leave="go('menu')" @lab="go('lab')" />
+  <PrivacyScreen v-else-if="sScreen === 'privacy'" @leave="go('menu')" @lab="go('lab')" @ai="go('ai')" />
   <LabScreen v-else-if="sScreen === 'lab'" @leave="go('privacy')" />
+  <AiScreen v-else-if="sScreen === 'ai'" @leave="go('privacy')" />
   <EditorScreen v-else-if="oSession" :key="oSession.id" class="dark" :session="oSession" @leave="leaveEditor" />
   <Transition name="notice">
     <p v-if="notice.text || waited" class="notice" :class="{ bad: notice.text && notice.bad, low: sScreen !== 'editor' }" :role="notice.text && notice.bad ? 'alert' : 'status'">{{ notice.text || waited }}</p>

@@ -1,6 +1,7 @@
 /* Counts what the page asks from anywhere that is not itself. It should always say zero. */
 
 import { reactive } from 'vue'
+import { closeCalls } from './calls'
 
 export const network = reactive({ outside: 0, blocked: 0 })
 
@@ -37,4 +38,5 @@ function closeDoors(): void {
     network.blocked++
     return null
   }
+  closeCalls(window)
 }

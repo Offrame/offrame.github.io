@@ -6,6 +6,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.16', title: 'Prueba la inteligencia artificial', what: ['Pruebas de subtítulos, recorte que sigue el movimiento y más resolución, en Privacidad y ajustes', 'La IA trabaja dentro del dispositivo, en un sitio sin salida a internet y sin acceso a tus proyectos', 'Los modelos se descargan solo si los pides', 'Cerrada otra vía de salida del navegador, la de las videollamadas, que la app no usaba'] },
   { name: '0.15', title: 'Más sitio para la foto', what: ['Todos los paneles ocupan lo mismo y la foto se ve más grande, sin moverse al cambiar de herramienta', 'Menos texto: los gestos que no se ven se explican una sola vez', 'Con el móvil tumbado, las herramientas se ponen a los lados', 'Mejor con lector de pantalla, y botones más fáciles de acertar'] },
   { name: '0.14', title: 'Vídeos en el collage', what: ['Un collage puede llevar fotos y vídeos, y se exporta en MP4', 'Dura lo que el vídeo más largo; los más cortos se repiten', 'Elige qué se oye: uno de los vídeos, nada, o el sonido de otro vídeo', 'Filtros, ajustes, textos, dibujos y stickers también encima de los vídeos'] },
   { name: '0.13', title: 'Copiar la edición y fotos HEIC en el PC', what: ['Copia los ajustes y el filtro de una foto y pégalos en otra, también de otro proyecto', 'En el PC se abren las fotos HEIC del iPhone, con sus colores'] },
