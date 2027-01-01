@@ -54,9 +54,12 @@ def tap(*aPoints):
     touch('touchEnd', fAt=fNow + 0.09)
 
 
+# The machine that runs this before publishing draws without a graphics chip, and takes its time
+expect.set_options(timeout=40_000)
 with sync_playwright() as p:
     oBrowser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
     oContext = oBrowser.new_context(viewport={'width': 430, 'height': 874}, device_scale_factor=2, has_touch=True)
+    oContext.set_default_timeout(90_000)
     oPage = oContext.new_page()
     oHand = oContext.new_cdp_session(oPage)
     aErrors = []
