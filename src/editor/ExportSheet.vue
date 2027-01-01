@@ -2,16 +2,18 @@
 /* The photo is made while the person is choosing. That way the weight that is shown is the real one and, when they
    press, it is already there: phones only let a photo be saved right after a touch. */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { composePhoto, release, type PhotoType } from '../engine/export-photo'
+import { composePhoto, release } from '../engine/export-photo'
 import { exportPsd, psdSize } from '../engine/export-psd'
 import { Renderer } from '../engine/renderer'
 import { handOver } from '../lib/handover'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
-import { isWide } from '../project/model'
-import { fileName, notesOf } from '../project/photos'
+import { movieSize } from '../movie/pace'
+import { heardIn, isWide, movingIn, secondsOf } from '../project/model'
+import { fileName, notesOf, type FileType } from '../project/photos'
 import { listProjects } from '../project/session'
 import { sourcesOf } from '../project/sources'
 import { keepAsTemplate } from '../project/templates'
+import { clock } from '../ui/clock'
 import Dialog from '../ui/Dialog.vue'
 import { say, sayError } from '../ui/notice'
 import { useSession } from './desk'
@@ -19,7 +21,7 @@ import { useSession } from './desk'
 const emit = defineEmits<{ close: [] }>()
 const oSession = useSession()
 
-type Format = PhotoType | 'psd'
+type Format = Exclude<FileType, 'video/mp4'>
 const FORMATS: { type: Format; name: string; hint: string }[] = [
   { type: 'image/jpeg', name: 'JPG', hint: 'Para compartir en cualquier sitio.' },
   { type: 'image/png', name: 'PNG', hint: 'Conserva la transparencia y no pierde nada. Pesa más.' },
@@ -28,6 +30,49 @@ const FORMATS: { type: Format; name: string; hint: string }[] = [
 ]
 const QUALITIES = [{ name: 'Máxima', value: 0.98 }, { name: 'Alta', value: 0.92 }, { name: 'Media', value: 0.8 }, { name: 'Ligera', value: 0.6 }]
 const FACTS: { id: FactId; name: string }[] = [{ id: 'place', name: 'Lugar donde se hizo' }, { id: 'phone', name: 'Modelo de móvil' }]
+
+// ---- The collage in movement -------------------------------------------------------------------
+
+const bMoves = movingIn(oSession.doc.value).length > 0
+/** In movement or still: what has videos is for seeing them. */
+const bMovie = ref(bMoves)
+const MOVIES = [{ name: '4K', short: 2160 }, { name: '1080p', short: 1080 }, { name: '720p', short: 720 }]
+const aMovies = MOVIES.map(({ name: sName, short: iShort }) => ({ name: sName, ...movieSize(oSession.doc.value, iShort) }))
+const oMovie = reactive({ size: 1, quality: 1, making: false })
+const sSound = computed(() => {
+  const { sound: oSound } = oSession.doc.value
+  const oHeard = heardIn(oSession.doc.value)
+  return oSound?.kind === 'file' ? `con el sonido de ${oSound.name}` : oHeard ? `con el sonido de ${oHeard.name}` : 'sin sonido'
+})
+/** It takes a while and uses the whole phone: it is made when it is asked for, and not while choosing. */
+async function makeVideo(): Promise<void> {
+  const iMine = ++iRound
+  oStop.abort()
+  oStop = new AbortController()
+  oReady.value = null
+  sFailed.value = sNote.value = ''
+  fDone.value = 0
+  oMovie.making = true
+  try {
+    const { makeMovie } = await import('../movie/make')
+    const { blob: oBlob, mute: sMute } = await makeMovie(oSession.doc.value, aMovies[oMovie.size], oMovie.quality, (fShare) => iMine === iRound && (fDone.value = fShare), oStop.signal)
+    if (iMine !== iRound) return
+    fDone.value = 1
+    sNote.value = sMute ?? ''
+    oReady.value = new File([oBlob], fileName(oSession.name.value, 'video/mp4'), { type: 'video/mp4' })
+  } catch (oError) {
+    if (iMine !== iRound || (oError as Error).name === 'AbortError') return
+    sFailed.value = `No se ha podido crear: ${oError instanceof Error ? oError.message : oError}`
+  } finally {
+    if (iMine === iRound) oMovie.making = false
+  }
+}
+function stopVideo(): void {
+  iRound++
+  oStop.abort()
+  oMovie.making = false
+  fDone.value = 0
+}
 
 // How it was done last time. It says nothing about any photo
 const SHELF = 'offrame.export'
@@ -54,6 +99,7 @@ const bWebp = ref(true)
 const fDone = ref(0)
 const oReady = shallowRef<File | null>(null)
 const sFailed = ref('')
+const sNote = ref('')
 
 async function makePsd(iMine: number): Promise<void> {
   oStop.abort()
@@ -132,10 +178,22 @@ onMounted(async () => {
   if (oFirst?.kind === 'photo') oFacts.value = (await notesOf(oFirst.picture).catch(() => null))?.facts ?? {}
   watch([() => oChoice.type, () => oChoice.quality, () => oChoice.keep], () => {
     localStorage.setItem(SHELF, JSON.stringify(oChoice))
-    void make(false)
+    if (!bMovie.value) void make(false)
   })
   watch(iSize, () => void make(true))
-  void make(true)
+  // What was made with other choices is no longer what is asked for
+  watch([() => oMovie.size, () => oMovie.quality], () => {
+    stopVideo()
+    oReady.value = null
+    sFailed.value = sNote.value = ''
+  })
+  watch(bMovie, (bNow) => {
+    stopVideo()
+    oReady.value = null
+    sFailed.value = sNote.value = ''
+    if (!bNow) void make(true)
+  })
+  if (!bMovie.value) void make(true)
 })
 onBeforeUnmount(() => {
   iRound++
@@ -160,11 +218,15 @@ async function keepDesign(): Promise<void> {
   }
 }
 const sWeight = computed(() => {
-  if (!oReady.value) return sFailed.value ? '' : `Preparando, ${Math.round(fDone.value * 100)} %`
+  if (!oReady.value) return sFailed.value || (bMovie.value && !oMovie.making) ? '' : `${bMovie.value ? 'Creando' : 'Preparando'}, ${Math.round(fDone.value * 100)} %`
   const fMegas = oReady.value.size / 1e6
   return fMegas < 1 ? `${Math.max(1, Math.round(oReady.value.size / 1e3))} KB` : `${fMegas.toFixed(1).replace('.', ',')} MB`
 })
 const sFormat = computed(() => FORMATS.find(({ type: sType }) => sType === oChoice.type)!)
+function pickFormat(sType: Format): void {
+  bMovie.value = false
+  oChoice.type = sType
+}
 const toggleFact = (sId: FactId): void => {
   oChoice.keep = oChoice.keep.includes(sId) ? oChoice.keep.filter((sOne) => sOne !== sId) : [...oChoice.keep, sId]
 }
@@ -173,7 +235,7 @@ async function save(): Promise<void> {
   if (!oFile) return
   try {
     if (!(await handOver(oFile))) return
-    say('Foto lista')
+    say(bMovie.value ? 'Vídeo listo' : 'Foto lista')
     emit('close')
   } catch (oError) {
     sayError(oError)
@@ -183,10 +245,31 @@ async function save(): Promise<void> {
 
 <template>
   <Dialog title="Exportar" @close="emit('close')">
-    <div role="radiogroup" aria-label="Formato" class="four">
-      <button v-for="oOne in FORMATS" :key="oOne.type" type="button" role="radio" :aria-checked="oOne.type === oChoice.type" :disabled="oOne.type === 'image/webp' && !bWebp" @click="oChoice.type = oOne.type">{{ oOne.name }}</button>
+    <div role="radiogroup" aria-label="Formato" :class="bMoves ? 'five' : 'four'">
+      <button v-if="bMoves" type="button" role="radio" :aria-checked="bMovie" @click="bMovie = true">MP4</button>
+      <button v-for="oOne in FORMATS" :key="oOne.type" type="button" role="radio" :aria-checked="!bMovie && oOne.type === oChoice.type" :disabled="oOne.type === 'image/webp' && !bWebp" @click="pickFormat(oOne.type)">{{ oOne.name }}</button>
     </div>
-    <p class="hint">{{ sFormat.hint }} {{ bWebp ? '' : 'Este navegador no crea WebP.' }}</p>
+    <template v-if="bMovie">
+      <p class="hint">Dura {{ clock(secondsOf(oSession.doc.value)) }}, {{ sSound }}.</p>
+
+      <h3>Tamaño</h3>
+      <div role="radiogroup" aria-label="Tamaño" class="three">
+        <button v-for="(oOne, iOne) in aMovies" :key="oOne.name" type="button" role="radio" class="tall" :aria-checked="iOne === oMovie.size" @click="oMovie.size = iOne"><span>{{ oOne.name }}</span><small>{{ oOne.w }} × {{ oOne.h }}</small></button>
+      </div>
+
+      <div class="title"><h3>Calidad</h3><span aria-live="polite">{{ sWeight }}</span></div>
+      <div role="radiogroup" aria-label="Calidad" class="four">
+        <button v-for="(oOne, iOne) in QUALITIES" :key="oOne.name" type="button" role="radio" :aria-checked="iOne === oMovie.quality" @click="oMovie.quality = iOne">{{ oOne.name }}</button>
+      </div>
+      <p class="fixed">{{ sNote || (oMovie.making ? 'No cierres Offrame ni cambies de app mientras se crea.' : 'No lleva ningún dato de dónde ni con qué se grabó.') }}</p>
+
+      <p v-if="sFailed" class="failed" role="alert">{{ sFailed }}</p>
+      <button type="button" class="go" :class="{ busy: oMovie.making }" @click="oReady ? save() : oMovie.making ? stopVideo() : makeVideo()">
+        <span aria-hidden="true" class="fill" :style="{ transform: `scaleX(${oMovie.making ? fDone : 1})` }" /><span>{{ oReady ? 'Guardar MP4' : oMovie.making ? 'Cancelar' : 'Crear el vídeo' }}</span>
+      </button>
+    </template>
+    <template v-else>
+    <p class="hint">{{ bMoves ? 'Sale el primer instante de cada vídeo.' : sFormat.hint }} {{ bWebp ? '' : 'Este navegador no crea WebP.' }}</p>
 
     <h3>Tamaño</h3>
     <div role="radiogroup" aria-label="Tamaño" class="three">
@@ -212,6 +295,7 @@ async function save(): Promise<void> {
     <button type="button" class="go" :disabled="!oReady" @click="save">
       <span aria-hidden="true" class="fill" :style="{ transform: `scaleX(${oReady ? 1 : fDone})` }" /><span>{{ oReady ? `Guardar ${sFormat.name}` : 'Preparando la foto' }}</span>
     </button>
+    </template>
     <button type="button" class="keep" :disabled="bKeeping" @click="keepDesign">{{ bKeeping ? 'Guardando…' : 'Guardar como plantilla' }}</button>
   </Dialog>
 </template>
@@ -219,7 +303,8 @@ async function save(): Promise<void> {
 <style scoped>
 .four, .three { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-1); }
 .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.four button, .three button { min-height: 44px; border-radius: var(--r-control); background: #3d3d3d; font-weight: 700; font-size: 0.9375rem; }
+.five { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s-1); }
+.five button, .four button, .three button { min-height: 44px; border-radius: var(--r-control); background: #3d3d3d; font-weight: 700; font-size: 0.9375rem; }
 .tall { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px !important; }
 small { font-size: 0.8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
 [role='radio'][aria-checked='true'] { background: var(--ink); color: #1a1a1a; }
@@ -236,7 +321,7 @@ h3 { margin-top: var(--s-1); font-size: var(--t-body); font-weight: 700; }
 .go { position: relative; min-height: 52px; margin-top: 6px; border-radius: var(--r-control); background: #5c4551; color: #fff; font-size: 1.0625rem; font-weight: 750; overflow: hidden; }
 .go:disabled { opacity: 1; }
 .go .fill { position: absolute; inset: 0; background: var(--accent); transform-origin: left; transition: transform var(--quick) linear; }
-.go:disabled .fill { opacity: 0.45; }
+.go:disabled .fill, .go.busy .fill { opacity: 0.45; }
 .go span:last-child { position: relative; }
-.go:not(:disabled) { color: var(--accent-ink); }
+.go:not(:disabled):not(.busy) { color: var(--accent-ink); }
 </style>

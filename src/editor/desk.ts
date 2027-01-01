@@ -10,7 +10,7 @@ import type { IconName } from '../ui/icons'
 import type { Crop } from '../project/crop'
 import type { Pass } from '../fill/patch'
 import { isOut, isStill } from '../project/groups'
-import type { AdjustLayer, Doc, DrawLayer, Fix, Layer, PhotoLayer } from '../project/model'
+import { isMoving, movingIn, type AdjustLayer, type Doc, type DrawLayer, type Fix, type Layer, type PhotoLayer } from '../project/model'
 import type { Session } from '../project/session'
 import type { Stretch } from '../text/spans'
 import type { Preview } from './preview'
@@ -39,8 +39,10 @@ export const TOOLS: Tool[] = [
 /** A collage has a tool of its own, which comes first, and its page is not cropped: it is shared out. */
 export const toolsOf = (oDoc: Doc): Tool[] => (oDoc.grid ? [{ id: 'grid', name: 'Collage', icon: 'grid' }, ...TOOLS.filter(({ id: sId }) => sId !== 'crop')] : TOOLS)
 
-export type GridView = 'layout' | 'cells' | 'borders' | 'back' | 'page'
-export const GRID_VIEWS: { id: GridView; name: string }[] = [{ id: 'layout', name: 'Plantillas' }, { id: 'borders', name: 'Bordes' }, { id: 'back', name: 'Fondo' }, { id: 'page', name: 'Formato' }, { id: 'cells', name: 'Huecos' }]
+export type GridView = 'layout' | 'cells' | 'borders' | 'back' | 'page' | 'sound'
+const GRID_VIEWS: { id: GridView; name: string }[] = [{ id: 'layout', name: 'Plantillas' }, { id: 'borders', name: 'Bordes' }, { id: 'back', name: 'Fondo' }, { id: 'page', name: 'Formato' }, { id: 'cells', name: 'Huecos' }]
+/** What is heard only matters when something moves. */
+export const gridViewsOf = (oDoc: Doc): { id: GridView; name: string }[] => (movingIn(oDoc).length ? [GRID_VIEWS[0], { id: 'sound', name: 'Sonido' }, ...GRID_VIEWS.slice(1)] : GRID_VIEWS)
 
 export interface Control {
   id: Dial
@@ -191,8 +193,9 @@ export const isDrawing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool =
 export const isErasing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'erase'
 /** One finger moves the photos of a collage inside their cells, and the borders between them. */
 export const isSharing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'grid'
-/** The photo that is put right: the one in hand or, if it is another thing, the first one. One that does not move can be put right all the same. */
-export const photoIn = (oDoc: Doc, oLayer?: Layer): PhotoLayer | undefined => [oLayer, ...oDoc.layers].find((oOne): oOne is PhotoLayer => oOne?.kind === 'photo' && !isOut(oDoc, oOne))
+/** The photo that is put right: the one in hand or, if it is another thing, the first one. One that is locked can be put right
+    all the same, and a video cannot. */
+export const photoIn = (oDoc: Doc, oLayer?: Layer): PhotoLayer | undefined => (isMoving(oLayer) ? undefined : [oLayer, ...oDoc.layers].find((oOne): oOne is PhotoLayer => oOne?.kind === 'photo' && !isMoving(oOne) && !isOut(oDoc, oOne)))
 /** A layer can be moved while the layers, or its text, are in hand, and not while what hides it is being painted. While
     drawing, only a shape can: to draw on top of something is not to move it. */
 export function canMove(oDesk: Desk, oLayer?: Layer): boolean {

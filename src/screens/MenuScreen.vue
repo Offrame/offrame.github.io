@@ -13,7 +13,8 @@ import { acceptVersion, version } from '../lib/version'
 import { listProjects, type Card } from '../project/session'
 import { listTemplates } from '../project/templates'
 import Icon from '../ui/Icon.vue'
-import { PHOTO_TYPES, isPhotoFile } from '../ui/picking'
+import { isClipFile } from '../project/clips'
+import { isPhotoFile, MEDIA_TYPES, PHOTO_TYPES } from '../ui/picking'
 
 const { opening } = defineProps<{ opening: boolean }>()
 const emit = defineEmits<{ photo: [File]; collage: [File[]]; open: [string]; go: ['projects' | 'templates' | 'privacy'] }>()
@@ -50,8 +51,8 @@ function chooseMany(oEvent: Event): void {
   oInput.value = ''
 }
 function drop(oEvent: DragEvent): void {
-  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter(isPhotoFile)
-  if (aFiles.length > 1) collect(aFiles)
+  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter((oFile) => isPhotoFile(oFile) || isClipFile(oFile))
+  if (aFiles.length > 1 || aFiles.some(isClipFile)) collect(aFiles)
   else if (aFiles.length) emit('photo', aFiles[0])
 }
 </script>
@@ -81,8 +82,8 @@ function drop(oEvent: DragEvent): void {
       </label>
 
       <label class="collage">
-        <input class="only-read" type="file" :accept="PHOTO_TYPES" multiple aria-label="Collage: elegir las fotos" :disabled="opening" @change="chooseMany" />
-        <span class="say"><b>Collage</b><span>{{ opening && bCollage ? 'Abriendo las fotos…' : 'De 1 a 12 fotos. Elígelas todas a la vez' }}</span></span>
+        <input class="only-read" type="file" :accept="MEDIA_TYPES" multiple aria-label="Collage: elegir fotos y vídeos" :disabled="opening" @change="chooseMany" />
+        <span class="say"><b>Collage</b><span>{{ opening && bCollage ? 'Abriendo lo que has elegido…' : 'De 1 a 12 fotos o vídeos. Elígelos todos a la vez' }}</span></span>
         <span class="frames" aria-hidden="true">
           <img :src="mist" alt="" /><img :src="alba" alt="" /><img :src="night" alt="" /><img :src="snow" alt="" />
         </span>
@@ -109,7 +110,7 @@ function drop(oEvent: DragEvent): void {
       <p aria-live="polite">{{ sHint ? LATER[sHint] : 'Toca cualquiera de las que tienen candado para ver qué será.' }}</p>
     </section>
 
-    <footer>Tus fotos se quedan en tu dispositivo. Lo que hagas con ellas es cosa tuya. <button type="button" @click="emit('go', 'privacy')">Leer condiciones</button></footer>
+    <footer>Tus fotos y vídeos se quedan en tu dispositivo. Lo que hagas con ellas es cosa tuya. <button type="button" @click="emit('go', 'privacy')">Leer condiciones</button></footer>
   </main>
 </template>
 

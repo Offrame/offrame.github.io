@@ -25,6 +25,12 @@ export interface FreshPicture {
 /** What has been added but is not written yet, so that it can already be used. */
 const mOnTheWay = new Map<string, Blob>()
 const oKeeping = new Set<Promise<void>>()
+/** Counts something else that is being written among them. */
+export function keeping(oKept: Promise<void>): Promise<void> {
+  const oOwn = oKept.finally(() => oKeeping.delete(oOwn))
+  oKeeping.add(oOwn)
+  return oOwn
+}
 /** Resolves when everything that was being written is written, or could not be. */
 export const allKept = (): Promise<unknown> => Promise.allSettled(oKeeping)
 /** And what is already open: the first to ask for it takes it, so that no photo is opened twice. */
@@ -88,9 +94,10 @@ export const openFixes = async (aFixes: Fix[] = []): Promise<OpenFix[]> => {
 export const closeFixes = (aFixes: OpenFix[]): void => aFixes.forEach(({ image: oImage }) => oImage.close())
 export const notesOf = async (sId: string): Promise<PictureNote | null> => (await getPicture<PictureNote>(sId))?.note ?? null
 
-const ENDINGS: Record<PhotoOutput['type'] | 'psd', string> = { psd: 'psd', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+export type FileType = PhotoOutput['type'] | 'psd' | 'video/mp4'
+const ENDINGS: Record<FileType, string> = { psd: 'psd', 'video/mp4': 'mp4', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 /** A name that every system accepts. */
-export const fileName = (sName: string, sType: PhotoOutput['type'] | 'psd'): string => `${sName.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 80) || 'Foto'}.${ENDINGS[sType]}`
+export const fileName = (sName: string, sType: FileType): string => `${sName.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 80) || 'Foto'}.${ENDINGS[sType]}`
 /** What iOS calls every photo says nothing: the day does. */
 export const collageName = (oNow = new Date()): string => `Collage del ${oNow.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`
 export function projectName(sFile: string, oNow = new Date()): string {

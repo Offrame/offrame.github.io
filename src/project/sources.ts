@@ -15,15 +15,18 @@ import { fadedOf, groupOf, isOut } from './groups'
 import { aspectOf, isWide, masksPage, picturesIn, sheetRatio, type Doc, type Layer, type StickerLayer, type TextLayer } from './model'
 import { fillingFrom, openFixes, openPhoto } from './photos'
 
+/** What is behind everything is of no layer. */
+export type DocSource = NamedLayer & { layer?: Layer }
 /** From back to front. With `bAll`, also the ones that are not seen, for a file that keeps them apart. */
-export const sourcesOf = (oDoc: Doc, bAll = false): NamedLayer[] => [
+export const sourcesOf = (oDoc: Doc, bAll = false): DocSource[] => [
   ...(oDoc.back ? [{ name: 'Fondo', hidden: false, look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT }, open: () => backOf(oDoc) } satisfies NamedLayer] : []),
   ...oDoc.layers.filter((oLayer) => bAll || (!isOut(oDoc, oLayer) && oLayer.opacity)).map((oLayer) => sourceOf(oDoc, oLayer)),
 ]
-function sourceOf(oDoc: Doc, oLayer: Layer): NamedLayer {
+function sourceOf(oDoc: Doc, oLayer: Layer): DocSource {
   const bWide = isWide(oDoc)
   const oGroup = groupOf(oDoc, oLayer.group)
   return {
+    layer: oLayer,
     name: oLayer.name,
     hidden: oLayer.hidden,
     group: oGroup && { id: oGroup.id, name: oGroup.name, hidden: oGroup.hidden, opacity: oGroup.opacity / 100 },

@@ -15,6 +15,11 @@ const mWaits = shallowReactive(new Map<number, string>())
 export const waited = computed(() => [...mWaits.values()].at(-1) ?? '')
 let iWait = 0
 export const opening = (iPhotos = 1): string => (iPhotos > 1 ? 'Abriendo las fotos…' : 'Abriendo la foto…')
+/** Something long that says how it is going. */
+export function waiting(): { tell: (sText: string) => void; end: () => void } {
+  const iOwn = ++iWait
+  return { tell: (sText) => mWaits.set(iOwn, sText), end: () => mWaits.delete(iOwn) }
+}
 /** Something that is over at once is not worth a word. */
 const WORTH = 180
 export async function meanwhile<T>(sText: string, oWork: Promise<T>): Promise<T> {

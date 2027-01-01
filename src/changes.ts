@@ -6,6 +6,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.14', title: 'Vídeos en el collage', what: ['Un collage puede llevar fotos y vídeos, y se exporta en MP4', 'Dura lo que el vídeo más largo; los más cortos se repiten', 'Elige qué se oye: uno de los vídeos, nada, o el sonido de otro vídeo', 'Filtros, ajustes, textos, dibujos y stickers también encima de los vídeos'] },
   { name: '0.13', title: 'Copiar la edición y fotos HEIC en el PC', what: ['Copia los ajustes y el filtro de una foto y pégalos en otra, también de otro proyecto', 'En el PC se abren las fotos HEIC del iPhone, con sus colores'] },
   { name: '0.12', title: 'Capas más cómodas, grupos y fusionar', what: ['Las capas van en fila, con su imagen: mantén pulsada una para cambiarla de sitio', 'Agrupar: varias capas se mueven, se ocultan y se atenúan a la vez', 'Fusionar varias capas en una sola imagen', 'El PSD conserva los grupos', 'Despiece está ahora sobre la foto'] },
   { name: '0.11', title: 'Dibujar con más fluidez', what: ['Dibujar, borrar con la goma, censurar y clonar van mucho más fluidos', 'Dos toques en un círculo de Ajustar lo devuelven a cero', 'Ajustar, Filtros y Texto ocupan menos, y la foto se ve más grande', 'Se avisa mientras se abre una foto, y de que las de iCloud tardan más'] },

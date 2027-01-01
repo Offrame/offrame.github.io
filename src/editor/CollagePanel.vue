@@ -10,12 +10,13 @@ import Icon from '../ui/Icon.vue'
 import Ruler from '../ui/Ruler.vue'
 import { say, sayError } from '../ui/notice'
 import Colours from './Colours.vue'
-import { GRID_VIEWS, useDesk, usePreview, useSession } from './desk'
+import { gridViewsOf, useDesk, usePreview, useSession } from './desk'
 import Dials from './Dials.vue'
 import FadePicker from './FadePicker.vue'
 import { FADES } from './fades'
 import { addToPage, filesOf } from './sharing'
-import { PHOTO_TYPES } from '../ui/picking'
+import { MEDIA_TYPES } from '../ui/picking'
+import SoundPick from './SoundPick.vue'
 
 const oSession = useSession()
 const oDesk = useDesk()
@@ -104,13 +105,15 @@ const bFree = ref(!PAGES.some(({ ratio: fRatio }) => Math.abs(fRatio - aspectOf(
 const setPage = (fRatio: number, sJoin = ''): void => edit(regrid(doc.value, oGrid.value, pageSize(fRatio)), 'Formato', sJoin)
 const isPage = (fRatio: number): boolean => !bFree.value && Math.abs(fRatio - fAspect.value) < 0.004
 
+// Without videos there is nothing to hear
+watch(() => gridViewsOf(doc.value).some(({ id: sId }) => sId === oDesk.gridView), (bThere) => !bThere && (oDesk.gridView = 'layout'))
 onBeforeUnmount(() => (oDesk.joining = false))
 </script>
 
 <template>
   <section class="collage" aria-label="Collage">
     <div class="strip views" role="tablist">
-      <button v-for="oOne in GRID_VIEWS" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oDesk.gridView" @click="oDesk.gridView = oOne.id">{{ oOne.name }}</button>
+      <button v-for="oOne in gridViewsOf(doc)" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oDesk.gridView" @click="oDesk.gridView = oOne.id">{{ oOne.name }}</button>
     </div>
 
     <template v-if="oDesk.gridView === 'layout'">
@@ -121,12 +124,14 @@ onBeforeUnmount(() => (oDesk.joining = false))
         </button>
       </div>
       <div class="strip chips">
-        <label class="chip"><input class="only-read" type="file" :accept="PHOTO_TYPES" multiple aria-label="Añadir fotos al collage" @change="addToPage(oSession, filesOf($event))" /><Icon name="plus" :size="17" />Fotos</label>
+        <label class="chip"><input class="only-read" type="file" :accept="MEDIA_TYPES" multiple aria-label="Añadir fotos o vídeos al collage" @change="addToPage(oSession, filesOf($event))" /><Icon name="plus" :size="17" />Añadir</label>
         <button type="button" class="chip" :disabled="oGrid.cells.length < 2" @click="edit(shuffle(doc), 'Mezclar las fotos')">Mezclar</button>
         <button v-if="oOwnWorn" type="button" class="chip quiet" @click="forget">Borrar esta plantilla</button>
       </div>
       <p class="hint">Arrastra un borde para dar más espacio a una foto. Mantén pulsada una foto para cambiarla de sitio.</p>
     </template>
+
+    <SoundPick v-else-if="oDesk.gridView === 'sound'" />
 
     <Dials v-else-if="oDesk.gridView === 'borders'" shelf="grid" :dials="aBorders" @change="setBorder" @done="oSession.settle()" />
 

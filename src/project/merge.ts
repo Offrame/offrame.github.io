@@ -5,7 +5,7 @@ import type { Box } from '../engine/recipe'
 import { Renderer } from '../engine/renderer'
 import { cropDoc, startCrop } from './crop'
 import { boxAround, groupOf, isOut, membersOf, replaceLayers } from './groups'
-import { fitLimits, isPlaced, isWide, newId, photoLayer, type Doc, type PhotoLayer } from './model'
+import { fitLimits, isMoving, isPlaced, isWide, newId, photoLayer, type Doc, type PhotoLayer } from './model'
 import { takePhoto } from './photos'
 import { sourcesOf } from './sources'
 
@@ -25,6 +25,7 @@ export async function merge(oDoc: Doc, aIds: string[], sName: string, sOwner: st
   const aOwn = oDoc.layers.filter((oLayer) => aIds.includes(oLayer.id))
   const aSeen = aOwn.filter((oLayer) => !isOut(oDoc, oLayer))
   const [oFirst] = aSeen
+  if (aSeen.some(isMoving)) throw new Error('Un vídeo no se puede fusionar: dejaría de moverse.')
   // A group that is not whole goes on being one, and it is what fades it
   const sGroup = aOwn.every(({ group: sOwn }) => sOwn === aOwn[0].group) ? aOwn[0].group : undefined
   const bWhole = !!sGroup && membersOf(oDoc, sGroup).length === aOwn.length

@@ -5,7 +5,7 @@ import { reuse, slotsOf } from '../collage/reuse'
 import type { Ready } from '../collage/collage'
 import { scanOf } from '../engine/tone'
 import { History } from './history'
-import { newId, picturesOf, renamePictures, type Doc, type Layer } from './model'
+import { isMoving, newId, picturesOf, renamePictures, renameShared, type Doc, type Layer } from './model'
 import { openPhoto } from './photos'
 import { Session, type Card, type SavedProject } from './session'
 import { allCards, getPicture, getProject, putPicture, putProject } from './vault'
@@ -22,8 +22,10 @@ async function withOwnPictures(oDoc: Doc, sOwner: string, aKeep: Set<string> = n
     await putPicture(mNames.get(sPicture)!, sOwner, oKept.note, oKept.bytes.slice().buffer)
   }
   const renamed = (sPicture: string): string => mNames.get(sPicture) ?? sPicture
-  return { ...oDoc, ...(oDoc.back?.kind === 'soft' && { back: { ...oDoc.back, picture: renamed(oDoc.back.picture) } }), layers: oDoc.layers.map((oLayer) => renamePictures(oLayer, renamed)) }
+  return { ...renameShared(oDoc, renamed), layers: oDoc.layers.map((oLayer) => renamePictures(oLayer, renamed)) }
 }
+/** A design is kept to be used with other photos and videos: of the videos that it has, their first instant is enough. */
+const stilled = ({ sound: _sound, ...oDoc }: Doc): Doc => ({ ...oDoc, layers: oDoc.layers.map((oLayer) => (isMoving(oLayer) ? { ...oLayer, clip: undefined } : oLayer)) })
 const open = async (sId: string): Promise<{ doc: Doc; selected?: string }> => {
   const oSaved = await getProject<SavedProject>(sId)
   if (!oSaved) throw new Error('Este diseño ya no está en el dispositivo.')
@@ -32,7 +34,7 @@ const open = async (sId: string): Promise<{ doc: Doc; selected?: string }> => {
 export async function keepAsTemplate(oCard: Card): Promise<void> {
   const sId = newId()
   const { doc: oDoc } = await open(oCard.id)
-  const oOwn = await withOwnPictures(oDoc, sId)
+  const oOwn = await withOwnPictures(stilled(oDoc), sId)
   const iNow = Date.now()
   const oBody: SavedProject = { version: 1, name: oCard.name, created: iNow, history: new History([{ doc: oOwn, label: 'Plantilla' }]).pack() }
   await putProject(sId, oBody, { ...oCard, id: sId, created: iNow, changed: iNow, slots: slotsOf(oOwn).length } satisfies Card)

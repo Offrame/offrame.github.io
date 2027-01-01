@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, markRaw, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, markRaw, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import AdjustPanel from '../editor/AdjustPanel.vue'
 import CropPanel from '../editor/CropPanel.vue'
 import CropStage from '../editor/CropStage.vue'
@@ -14,13 +14,16 @@ import ExportSheet from '../editor/ExportSheet.vue'
 import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
 import LayerStack from '../editor/LayerStack.vue'
+import MoviePlayer from '../editor/MoviePlayer.vue'
 import Stage from '../editor/Stage.vue'
 import StickerPanel from '../editor/StickerPanel.vue'
 import TextPanel from '../editor/TextPanel.vue'
 import Writer from '../editor/Writer.vue'
 import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
-import { copyGroup, isStill, removeGroup, shiftGroup } from '../project/groups'
-import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, isWide, newId, photoLayer, placeInside, removeLayer, takesLight } from '../project/model'
+import { framesIn } from '../movie/pace'
+import { Player } from '../movie/player'
+import { copyGroup, isOut, isStill, removeGroup, shiftGroup } from '../project/groups'
+import { addLayer, aspectOf, changeLayer, copyOf, freeName, isPlaced, isWide, movingIn, newId, photoLayer, placeInside, removeLayer, soundOf, takesLight } from '../project/model'
 import { openPhoto, takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
 import { Cutting } from '../cut/cutting'
@@ -99,6 +102,18 @@ function endCrop(bApply: boolean): void {
   if (bApply && oCrop && !isSameCrop(oDoc, oCrop)) oSession.edit(cropDoc(oDoc, oCrop), 'Recortar')
   void nextTick(() => oStage.value?.fit(false))
 }
+// ---- Videos ------------------------------------------------------------------------------------
+
+const oPlayer = shallowRef<Player | null>(null)
+/** It is made at once, in the touch itself: later, the phone would not let it sound. */
+function playAll(): void {
+  const oDoc = oSession.doc.value
+  const oNew = new Player(framesIn(oDoc))
+  if (soundOf(oDoc)) oNew.ready()
+  oPlayer.value = oNew
+}
+const bMoves = computed(() => movingIn(oSession.doc.value).some((oLayer) => !isOut(oSession.doc.value, oLayer)) && !oDesk.crop && !oDesk.cut && !oDesk.apart && !oDesk.picking && !bOriginal.value)
+
 // ---- Stickers ----------------------------------------------------------------------------------
 
 /** Cuts from the photo in hand or, if it is given, from another one that is added to the project for it. */
@@ -147,6 +162,7 @@ async function endCut(bApply: boolean): Promise<void> {
 }
 
 function openExport(): void {
+  oPlayer.value = null
   if (oDesk.crop) endCrop(true)
   bExport.value = true
 }
@@ -303,6 +319,8 @@ onBeforeUnmount(() => {
       <LayerStack v-else-if="oDesk.apart && oPreview" />
       <CurveBox v-else-if="oDesk.open && oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
       <button v-if="oDesk.open && oDesk.tool === 'layers' && !oDesk.wide && oSession.doc.value.layers.length > 1 && !bOriginal" type="button" class="pull" :aria-pressed="oDesk.apart" @pointerdown.stop @click.stop="oDesk.apart = !oDesk.apart"><Icon name="apart" :size="19" />Despiece</button>
+      <button v-if="bMoves && !oPlayer" type="button" class="pull play" aria-label="Ver el collage en movimiento" @pointerdown.stop @click.stop="playAll"><Icon name="play" :size="20" />Ver</button>
+      <MoviePlayer v-if="oPlayer" :player="oPlayer" @close="oPlayer = null" />
       <p v-if="bOriginal" class="flag">Original</p>
       <p v-if="bDropping" class="drop">Suelta aquí para añadirla como capa</p>
     </Stage>
@@ -354,6 +372,8 @@ nav .shut { color: #8d8d8d; }
 nav [aria-pressed='true'] { color: #fff; }
 nav [aria-pressed='true'] span { font-weight: 700; }
 .pull { position: absolute; z-index: 2; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 14px 0 11px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); color: #fff; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+.play { right: auto; left: 10px; }
+.play :deep(svg) { fill: currentColor; }
 .pull[aria-pressed='true'] { background: #f2f2f2; color: #1a1a1a; }
 .flag { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.82); font-size: var(--t-small); font-weight: 600; pointer-events: none; }
 .drop { position: absolute; inset: 12px; display: grid; place-items: center; border: 2px dashed var(--accent); background: rgb(30 30 30 / 0.8); font-weight: 650; pointer-events: none; }

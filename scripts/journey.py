@@ -346,11 +346,20 @@ with sync_playwright() as p:
     oPage.get_by_role('slider', name='Opacidad del grupo').fill('70')
     drag(fX, fY, fX + 12, fY + 8)
     shot('4-grupo')
+    # A slow machine may still be making it finer: it is looked at when it no longer changes
     oWith = look()
+    for _ in range(20):
+        oBefore, oWith = oWith, look()
+        if oBefore.tobytes() == oWith.tobytes():
+            break
     oPage.get_by_role('button', name='Fusionar').click()
     expect(oPage.get_by_role('button', name='Mezcla')).to_be_visible(timeout=60_000)
-    oPage.wait_for_timeout(1800)
-    fApart = sum(ImageStat.Stat(ImageChops.difference(oWith.filter(ImageFilter.GaussianBlur(2)), look().filter(ImageFilter.GaussianBlur(2)))).mean) / 3
+    # It is first seen as it comes out of its project, and then as fine as the screen can show it
+    for _ in range(20):
+        oMerged = look()
+        fApart = sum(ImageStat.Stat(ImageChops.difference(oWith.filter(ImageFilter.GaussianBlur(2)), oMerged.filter(ImageFilter.GaussianBlur(2)))).mean) / 3
+        if fApart < 1.4:
+            break
     print(f'Seen before and after merging: {fApart:.2f} of 255')
     # The frame around it is not the same: now it also takes in what the letters have around them
     assert fApart < 1.4, fApart

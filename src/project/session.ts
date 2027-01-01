@@ -4,7 +4,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { groupOf } from './groups'
 import { History, type PackedHistory } from './history'
-import { findLayer, newDoc, newId, picturesOf, renamePictures, type Doc, type Group, type Layer } from './model'
+import { findLayer, newDoc, newId, picturesOf, renamePictures, renameShared, type Doc, type Group, type Layer } from './model'
 import { allKept, type FreshPicture } from './photos'
 import { allCards, dropPictures, getPicture, getProject, pictureIds, putPicture, putProject } from './vault'
 
@@ -208,6 +208,6 @@ export async function copyProject(oCard: Card): Promise<void> {
   }
   const sName = `${oCard.name} copia`
   const renamed = (sPicture: string): string => mNames.get(sPicture) ?? sPicture
-  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => renamePictures(oLayer, renamed)), steps: oSaved.history.steps.map((oStep) => (oStep.back?.kind === 'soft' ? { ...oStep, back: { ...oStep.back, picture: renamed(oStep.back.picture) } } : oStep)) }
+  const oHistory = { ...oSaved.history, pool: oSaved.history.pool.map((oLayer) => renamePictures(oLayer, renamed)), steps: oSaved.history.steps.map((oStep) => renameShared(oStep, renamed)) }
   await putProject(sId, { ...oSaved, name: sName, created: Date.now(), history: oHistory }, { ...oCard, id: sId, name: sName, created: Date.now(), changed: Date.now() })
 }

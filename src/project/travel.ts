@@ -3,7 +3,7 @@
 import { readParcel, writeParcel, type Thing } from '../lib/parcel'
 import { fontsUsed } from '../text/fonts'
 import { History } from './history'
-import { newId, renamePictures, type Layer } from './model'
+import { newId, renamePictures, renameShared, type Layer } from './model'
 import { bringFonts } from './own-fonts'
 import type { Card, SavedProject } from './session'
 import { allCards, bytesOf, dropPictures, getPicture, getProject, pictureIds, putOwn, putPicture, putProject } from './vault'
@@ -74,7 +74,7 @@ export async function unpackProject(oFile: File, sPassword: string): Promise<str
   const { body: oBody, card: oCard } = oFirst
   const aTaken = new Set((await allCards<Card>()).map(({ name: sName }) => sName))
   const sName = aTaken.has(oBody.name) ? `${oBody.name} (traído)`.slice(0, 60) : oBody.name
-  const oHistory = { ...oBody.history, pool: oBody.history.pool.map((oLayer) => renamePictures(oLayer, renamed)), steps: oBody.history.steps.map((oStep) => (oStep.back?.kind === 'soft' ? { ...oStep, back: { ...oStep.back, picture: renamed(oStep.back.picture) } } : oStep)) }
+  const oHistory = { ...oBody.history, pool: oBody.history.pool.map((oLayer) => renamePictures(oLayer, renamed)), steps: oBody.history.steps.map((oStep) => renameShared(oStep, renamed)) }
   await putProject(sId, { ...oBody, name: sName, history: oHistory }, { ...oCard, id: sId, name: sName, changed: Date.now(), slots: undefined })
   await bringFonts()
   return sName

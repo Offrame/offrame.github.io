@@ -97,7 +97,20 @@ export interface PhotoLayer extends LayerBase {
   place: Place
   /** In a collage, the cell that it is seen through. */
   cell?: string
+  /** It moves: its picture is only the first instant of a video. */
+  clip?: Clip
 }
+/** A video or a sound, kept in pieces so that it never has to be whole in memory. */
+export interface Clip {
+  parts: string[]
+  /** In bytes. */
+  size: number
+  type: string
+  seconds: number
+  sound: boolean
+}
+/** What is heard: nothing, one of the videos, or the sound of another one that is not seen. */
+export type Sound = { kind: 'none' } | { kind: 'layer'; layer: string } | { kind: 'file'; name: string; clip: Clip }
 export interface AdjustLayer extends LayerBase {
   kind: 'adjust'
   /** It does not change the light of what is under it: it covers it, so that it cannot be made out. */
@@ -159,6 +172,8 @@ export interface Doc {
   /** From back to front. */
   layers: Layer[]
   groups?: Group[]
+  /** Without it, the first video that has any. */
+  sound?: Sound
 }
 
 export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', text: 'Texto', draw: 'Dibujo', sticker: 'Sticker', adjust: 'Ajuste' }
@@ -280,18 +295,41 @@ export function freeName(oDoc: Doc, sBase: string): string {
 }
 /** The photo that fills the letters of a text, for each of its looks. */
 const fillsOf = ({ style: oStyle, spans: aSpans }: TextBody): string[] => [oStyle.fill, ...aSpans.flatMap(({ own: oOwn }) => oOwn.fill ?? [])].flatMap((oFill) => (oFill.kind === 'picture' ? [oFill.picture] : []))
-export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture)] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
+export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture), ...(oLayer.clip?.parts ?? [])] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
 /** What a photo looks like: the same one with something put right in it is another. */
 export const faceOf = ({ picture: sPicture, fixes: aFixes = [] }: PhotoLayer): string => [sPicture, ...aFixes.map((oFix) => oFix.picture)].join('+')
-export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => [...oDoc.layers.flatMap(picturesIn), ...(oDoc.back?.kind === 'soft' ? [oDoc.back.picture] : [])]))
+export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => [...oDoc.layers.flatMap(picturesIn), ...(oDoc.back?.kind === 'soft' ? [oDoc.back.picture] : []), ...(oDoc.sound?.kind === 'file' ? oDoc.sound.clip.parts : [])]))
+/** The same for what the project has apart from its layers. */
+export const renameShared = <T extends Pick<Doc, 'back' | 'sound'>>(oDoc: T, rename: (sPicture: string) => string): T => ({
+  ...oDoc,
+  ...(oDoc.back?.kind === 'soft' && { back: { ...oDoc.back, picture: rename(oDoc.back.picture) } }),
+  ...(oDoc.sound?.kind === 'file' && { sound: { ...oDoc.sound, clip: { ...oDoc.sound.clip, parts: oDoc.sound.clip.parts.map(rename) } } }),
+})
 /** The same layer with other names for its pictures. */
 export function renamePictures(oLayer: Layer, rename: (sPicture: string) => string): Layer {
-  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
+  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.clip && { clip: { ...oLayer.clip, parts: oLayer.clip.parts.map(rename) } }), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
   if (oLayer.kind === 'sticker') return { ...oLayer, picture: rename(oLayer.picture), cut: rename(oLayer.cut) }
   if (oLayer.kind !== 'text') return oLayer
   const renamed = (oFill: Fill): Fill => (oFill.kind === 'picture' ? { ...oFill, picture: rename(oFill.picture) } : oFill)
   const { style: oStyle, spans: aSpans } = oLayer.text
   return { ...oLayer, text: { ...oLayer.text, style: { ...oStyle, fill: renamed(oStyle.fill) }, spans: aSpans.map((oSpan) => (oSpan.own.fill ? { ...oSpan, own: { ...oSpan.own, fill: renamed(oSpan.own.fill) } } : oSpan)) } }
 }
+
+// ---- What moves --------------------------------------------------------------------------------
+
+export type Moving = PhotoLayer & { clip: Clip }
+export const isMoving = (oLayer?: Layer): oLayer is Moving => oLayer?.kind === 'photo' && !!oLayer.clip
+/** The videos that are seen. */
+export const movingIn = (oDoc: Doc): Moving[] => oDoc.layers.filter((oLayer): oLayer is Moving => isMoving(oLayer) && !oLayer.hidden)
+/** As long as the longest: the short ones begin again. */
+export const secondsOf = (oDoc: Doc): number => movingIn(oDoc).reduce((fMost, { clip: { seconds: fSeconds } }) => Math.max(fMost, fSeconds), 0)
+/** Which layer is heard, if what is heard is one of them. */
+export function heardIn(oDoc: Doc): Moving | undefined {
+  const { sound: oSound } = oDoc
+  if (oSound?.kind === 'none' || oSound?.kind === 'file') return undefined
+  const aWith = movingIn(oDoc).filter(({ clip: oClip }) => oClip.sound)
+  return (oSound && aWith.find(({ id: sId }) => sId === oSound.layer)) ?? aWith[0]
+}
+export const soundOf = (oDoc: Doc): Clip | undefined => (oDoc.sound?.kind === 'file' ? oDoc.sound.clip : heardIn(oDoc)?.clip)
 
 export const EMPTY_MASK: Mask = { from: 'all', strokes: [], inverse: false }

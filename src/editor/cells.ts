@@ -3,8 +3,9 @@
 import { computed, reactive, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { coverOf, hold, photoAt, settled, shapeOf, shapesIn, swapCells, regrid, wholeOf } from '../collage/collage'
 import { bordersOf, boxOf, isInside, joinCells, joined, pathOf, slide, type Border, type Cell } from '../collage/grid'
-import { aspectOf, changeLayer, type Doc, type PhotoLayer, type Place } from '../project/model'
+import { aspectOf, changeLayer, movingIn, type Doc, type PhotoLayer, type Place } from '../project/model'
 import type { Session } from '../project/session'
+import { clock } from '../ui/clock'
 import { say } from '../ui/notice'
 import { canMove, isSharing, type Desk } from './desk'
 import type { Preview } from './preview'
@@ -26,6 +27,8 @@ export interface Cells {
   handles: ComputedRef<{ x: number; y: number; turn: number }[]>
   /** The cells without a photo. */
   empty: ComputedRef<{ id: string; x: number; y: number }[]>
+  /** The ones with a video, and how long it is. */
+  clips: ComputedRef<{ id: string; x: number; y: number; long: string }[]>
   box: ComputedRef<{ left: number; top: number; right: number; bottom: number } | null>
   ghost: { seen: boolean; x: number; y: number; thumb: string; over: string }
   start: (oSpot: Spot) => CellAct | null
@@ -77,6 +80,17 @@ export function useCells(oSession: Session, oDesk: Desk, oPreview: ShallowRef<Pr
       if (photoAt(oNow, sId)) return []
       const { x, y, w, h } = boxOf(aPoints)
       return [{ id: sId, ...toStage(oCamera.value, oNow, { x: (x + w / 2) / fAspect, y: y + h / 2 }) }]
+    })
+  })
+  const clips = computed(() => {
+    const oNow = doc()
+    if (!isSharing(oDesk) || oGhost.seen) return []
+    const fAspect = aspectOf(oNow)
+    return movingIn(oNow).flatMap((oLayer) => {
+      const oShape = shapeOf(oNow, oLayer)
+      if (!oShape) return []
+      const { x, y, w, h } = boxOf(oShape.points)
+      return [{ id: oLayer.id, long: clock(oLayer.clip.seconds), ...toStage(oCamera.value, oNow, { x: (x + w) / fAspect, y: y + h }) }]
     })
   })
   const box = computed(() => {
@@ -226,7 +240,7 @@ export function useCells(oSession: Session, oDesk: Desk, oPreview: ShallowRef<Pr
     if (oDesk.tool !== 'grid') oDesk.joining = false
   })
   return {
-    outline, target, corner, handles, empty, box, ghost: oGhost, start, pinch, move, end, tap,
+    outline, target, corner, handles, empty, clips, box, ghost: oGhost, start, pinch, move, end, tap,
     isSeen: (oLayer, oSpot) => {
       const oShape = shapeOf(doc(), oLayer)
       return !oShape || isInside(oShape.points, real(oSpot))

@@ -15,10 +15,10 @@ const withoutStrokes = (oMask?: Mask): Mask | undefined => (oMask?.ramp ? { ...o
 const isFloor = (oDoc: Doc, oLayer: PhotoLayer): boolean => !oDoc.grid && oDoc.layers.find(({ kind: sKind }) => sKind === 'photo') === oLayer && !oLayer.place.turn && oLayer.place.w > 0.98
 
 function change(oDoc: Doc, oLayer: PhotoLayer, oReady: Ready): Doc {
-  const { picture: sPicture, ratio: fRatio, w: iWide = 0, h: iHigh = 0 } = oReady
+  const { picture: sPicture, ratio: fRatio, clip: oClip, w: iWide = 0, h: iHigh = 0 } = oReady
   // Here the corrections stay: they are made again for the new photo
   if (oLayer.cell) return { ...oDoc, layers: putPhoto(oDoc, oLayer.cell, oReady).layers.map((oOne) => (oOne.id === oLayer.id ? { ...oOne, recipe: { ...oLayer.recipe, scan: undefined }, mask: withoutStrokes(oLayer.mask) } : oOne)) }
-  const oNew: PhotoLayer = { ...oLayer, picture: sPicture, ratio: fRatio, fixes: undefined, mask: withoutStrokes(oLayer.mask), recipe: { ...oLayer.recipe, scan: undefined } }
+  const oNew: PhotoLayer = { ...oLayer, picture: sPicture, clip: oClip, ratio: fRatio, fixes: undefined, mask: withoutStrokes(oLayer.mask), recipe: { ...oLayer.recipe, scan: undefined } }
   const put = (oTo: Doc, oChanged: PhotoLayer): Doc => ({ ...oTo, layers: oTo.layers.map((oOne) => (oOne.id === oLayer.id ? oChanged : oOne)) })
   if (!isFloor(oDoc, oLayer)) return put(oDoc, { ...oNew, place: { ...oLayer.place, w: oLayer.place.w * Math.sqrt(fRatio / oLayer.ratio) } })
   // A page that was the whole photo is the whole new one. One that had been cropped keeps its shape

@@ -4,8 +4,9 @@ import { tryWide } from './engine/colour'
 import { WHOLE } from './engine/recipe'
 import { Renderer } from './engine/renderer'
 import { SILENT } from './engine/tone'
-import { newCollage, type Ready } from './collage/collage'
+import { newCollage } from './collage/collage'
 import { MOST_CELLS } from './collage/grid'
+import { bringAll } from './project/bring'
 import { newId } from './project/model'
 import { loadFonts } from './project/own-fonts'
 import { collageName, projectName, takePhoto } from './project/photos'
@@ -61,27 +62,17 @@ const startWith = (oFile: File): Promise<void> =>
     oPicture.kept.catch(() => say('No se ha podido guardar la foto. ¿Queda sitio en el dispositivo?', true))
     return Session.start(sId, projectName(oFile.name), oPicture)
   })
-/** One after another, for a project that is about to be made. */
-async function bring(aFiles: File[], sOwner: string, iMost: number): Promise<Ready[]> {
-  const aPhotos: Ready[] = []
-  for (const oFile of aFiles.slice(0, iMost)) {
-    const { id: sPicture, note: oNote, kept: oKept } = await takePhoto(oFile, newId(), sOwner, false)
-    oKept.catch(() => say('No se ha podido guardar una de las fotos. ¿Queda sitio en el dispositivo?', true))
-    aPhotos.push({ picture: sPicture, ratio: oNote.w / oNote.h, lively: oNote.lively, w: oNote.w, h: oNote.h })
-  }
-  return aPhotos
-}
 const startCollage = (aFiles: File[]): Promise<void> =>
   open(async () => {
     const sId = newId()
-    const aPhotos = await bring(aFiles, sId, MOST_CELLS)
-    if (aFiles.length > MOST_CELLS) say(`Caben ${MOST_CELLS} fotos: se han cogido las primeras`)
+    const aPhotos = await bringAll(aFiles.slice(0, MOST_CELLS), sId)
+    if (aFiles.length > MOST_CELLS) say(`Caben ${MOST_CELLS}: se han cogido los primeros`)
     return Session.startWith(sId, collageName(), newCollage(aPhotos), 'Hacer el collage')
   })
 const startFrom = (oCard: Card, aFiles: File[]): Promise<void> =>
   open(async () => {
     const sId = newId()
-    const aPhotos = await bring(aFiles, sId, oCard.slots === 1 ? 1 : MOST_CELLS)
+    const aPhotos = await bringAll(aFiles.slice(0, oCard.slots === 1 ? 1 : MOST_CELLS), sId)
     return useTemplate(oCard, sId, aFiles.length === 1 && oCard.slots === 1 ? projectName(aFiles[0].name) : oCard.name, aPhotos)
   })
 function leaveEditor(): void {

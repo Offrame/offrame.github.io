@@ -60,7 +60,7 @@ const TERMS = [
   ['De quién es el resultado', 'Tuyo. La app no pide ni obtiene ningún derecho sobre tus fotos, tus vídeos o lo que crees con ellos.'],
   ['Qué te corresponde a ti', 'Tú decides qué editas y qué haces después con ello. Eres responsable de tener permiso para usar las imágenes, la música y las fuentes que añadas, de respetar a las personas que aparecen y de cumplir la ley al compartir el resultado.'],
   ['Sin garantía', 'La app puede fallar o perder un proyecto, así que conserva siempre tus originales. Hasta donde lo permita la ley, quien la hizo no responde de los daños por usarla ni de lo que otras personas creen con ella.'],
-  ['La única conexión', 'La app se descarga y se actualiza desde GitHub Pages, que registra la dirección IP de quien visita la página. GitHub no recibe tus fotos.'],
+  ['La única conexión', 'La app se descarga y se actualiza desde GitHub Pages, que registra la dirección IP de quien visita la página. GitHub no recibe tus fotos ni tus vídeos.'],
 ]
 const GESTURES = [
   ['Un toque', 'elegir una capa'], ['Dos toques', 'ampliar, y volver a verla entera'], ['Dos toques en un texto', 'escribirlo'], ['Toque en la herramienta abierta', 'cerrarla'], ['Dos dedos', 'ampliar la foto, o girar y cambiar de tamaño la capa'],

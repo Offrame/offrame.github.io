@@ -65,7 +65,7 @@ with sync_playwright() as p:
         oPage.wait_for_timeout(300)
 
     oPage.goto(PAGE)
-    oPage.get_by_label('Collage: elegir las fotos').set_input_files(PHOTOS)
+    oPage.get_by_label('Collage: elegir fotos y vídeos').set_input_files(PHOTOS)
     oPanel = oPage.locator('section.collage')
     expect(oPanel).to_be_visible()
     ready()
@@ -94,7 +94,7 @@ with sync_playwright() as p:
     touch('touchEnd')
     expect(oPage.locator('.ghost')).to_have_count(0)
     oPage.get_by_role('button', name='Girar la foto').click()
-    oPage.get_by_role('button', name='Ver la foto entera').click()
+    oPage.get_by_role('button', name='Que se vea entero').click()
     expect(oPage.get_by_role('button', name='Llenar el hueco')).to_be_visible()
     shot('c2-cambiadas')
 
@@ -114,7 +114,7 @@ with sync_playwright() as p:
     oPanel.get_by_role('tab', name='Huecos').click()
     oPanel.get_by_role('button', name='Dividir a lo ancho').click()
     expect(oPage.locator('.empty')).to_have_count(1)
-    oPage.get_by_label('Poner una foto en este hueco').set_input_files(ART / 'noche.webp')
+    oPage.get_by_label('Poner una foto o un vídeo en este hueco').set_input_files(ART / 'noche.webp')
     expect(oPage.locator('.empty')).to_have_count(0)
     oPanel.get_by_role('button', name='Guardar plantilla').click()
     expect(oPage.get_by_text('Guardada')).to_be_visible()

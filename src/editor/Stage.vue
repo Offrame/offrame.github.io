@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTem
 import { photoAt, removeCell } from '../collage/collage'
 import { follow, intoLayer, ontoDoc } from '../engine/recipe'
 import { canJoin, changeGroup, groupOf, handleOf, isOut, isStill, shiftBetween, shiftGroup } from '../project/groups'
-import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, coverLayer, EMPTY_MASK, freeName, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type AdjustLayer, type DrawLayer, type PhotoLayer, type Stroke, type TextLayer } from '../project/model'
+import { addLayer, aspectOf, changeLayer, copyOf, cornersOf, coverLayer, EMPTY_MASK, freeName, heardIn, isMoving, isPlaced, isWide, masksPage, removeLayer, standOf, type Layer, type Mask, type Place, type Placed, type AdjustLayer, type DrawLayer, type PhotoLayer, type Stroke, type TextLayer } from '../project/model'
 import type { Pass } from '../fill/patch'
 import { pressOf, redraw, SHAPES, snapShape, startDrawing, type LineInk, type RubInk, type ShapeInk } from '../ink/ink'
 import { rewrapped } from '../text/layer'
@@ -18,7 +18,7 @@ import { fillCell, filesOf } from './sharing'
 import { Preview } from './preview'
 import type { Grid } from './live'
 import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage, type Camera, type Guides, type Size, type Spot } from './view'
-import { PHOTO_TYPES } from '../ui/picking'
+import { MEDIA_TYPES } from '../ui/picking'
 
 const { original = false } = defineProps<{ original?: boolean }>()
 const emit = defineEmits<{ lost: [] }>()
@@ -681,7 +681,7 @@ const oCellPhoto = computed(() => photoAt(oSession.doc.value, oDesk.cell))
 const oCellSpot = computed(() => {
   const oBox = oCells.box.value
   if (!oBox || oCells.ghost.seen) return null
-  const iWide = oCellPhoto.value ? 230 : 46
+  const iWide = !oCellPhoto.value ? 46 : oCellPhoto.value.clip?.sound ? 276 : 230
   const fTop = oBox.top - 52 >= 8 ? oBox.top - 52 : oBox.bottom + 56 <= oStage.value.h ? oBox.bottom + 8 : Math.max(8, oBox.top + 8)
   return { left: `${Math.max(8, Math.min(oStage.value.w - iWide - 8, (oBox.left + oBox.right) / 2 - iWide / 2))}px`, top: `${Math.min(oStage.value.h - 52, fTop)}px` }
 })
@@ -689,11 +689,17 @@ function changeCell(sWhat: 'turn' | 'mirror' | 'size'): void {
   const oLayer = oCellPhoto.value
   if (oLayer) oSession.edit(changeLayer(oSession.doc.value, oLayer.id, { place: turnIn(oSession.doc.value, oLayer, sWhat) }), { turn: 'Girar', mirror: 'Voltear', size: 'Encajar' }[sWhat])
 }
+const sCellWhat = computed(() => (oCellPhoto.value?.clip ? 'el vídeo' : 'la foto'))
+const bHeard = computed(() => !!oCellPhoto.value && heardIn(oSession.doc.value) === oCellPhoto.value)
+function toggleSound(): void {
+  const oLayer = oCellPhoto.value
+  if (oLayer) oSession.edit({ ...oSession.doc.value, sound: bHeard.value ? { kind: 'none' } : { kind: 'layer', layer: oLayer.id } }, 'Cambiar el sonido')
+}
 function dropCellPhoto(): void {
   const oDoc = oSession.doc.value
   if (!oDoc.grid) return
   // The last one leaves its cell, or there would be no page
-  oSession.edit(oDoc.grid.cells.length > 1 ? removeCell(oDoc, oDesk.cell) : removeLayer(oDoc, oCellPhoto.value?.id ?? ''), 'Quitar la foto')
+  oSession.edit(oDoc.grid.cells.length > 1 ? removeCell(oDoc, oDesk.cell) : removeLayer(oDoc, oCellPhoto.value?.id ?? ''), `Quitar ${sCellWhat.value}`)
   oDesk.cell = ''
 }
 
@@ -737,16 +743,18 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
       </svg>
       <span v-for="(oHandle, i) in oCells.handles.value" :key="i" class="side" aria-hidden="true" :style="{ transform: `translate(${oHandle.x}px, ${oHandle.y}px) rotate(${oHandle.turn}rad)` }" />
       <label v-for="oCell in oCells.empty.value" :key="oCell.id" class="empty" :style="{ transform: `translate(${oCell.x}px, ${oCell.y}px) translate(-50%, -50%)` }" @pointerdown.stop>
-        <input class="only-read" type="file" :accept="PHOTO_TYPES" multiple aria-label="Poner una foto en este hueco" @change="fillCell(oSession, oCell.id, filesOf($event))" /><Icon name="plus" :size="26" />
+        <input class="only-read" type="file" :accept="MEDIA_TYPES" multiple aria-label="Poner una foto o un vídeo en este hueco" @change="fillCell(oSession, oCell.id, filesOf($event))" /><Icon name="plus" :size="26" />
       </label>
+      <span v-for="oClip in oCells.clips.value" :key="oClip.id" class="long" aria-hidden="true" :style="{ transform: `translate(${oClip.x - 8}px, ${oClip.y - 32}px) translateX(-100%)` }"><svg viewBox="0 0 10 12" width="8" height="10"><path d="M1 0v12l9-6z" /></svg>{{ oClip.long }}</span>
       <div v-if="oCellSpot" class="acts" :style="oCellSpot" @pointerdown.stop>
         <template v-if="oCellPhoto">
-          <label><input class="only-read" type="file" :accept="PHOTO_TYPES" aria-label="Cambiar la foto por otra" @change="fillCell(oSession, oDesk.cell, filesOf($event).slice(0, 1))" /><Icon name="photo" :size="19" /></label>
-          <button type="button" aria-label="Girar la foto" @click.stop="changeCell('turn')"><Icon name="turn" :size="19" /></button>
-          <button type="button" aria-label="Voltear la foto" @click.stop="changeCell('mirror')"><Icon name="mirror" :size="19" /></button>
-          <button type="button" :aria-label="isCovering(oSession.doc.value, oCellPhoto) ? 'Ver la foto entera' : 'Llenar el hueco'" @click.stop="changeCell('size')"><Icon :name="isCovering(oSession.doc.value, oCellPhoto) ? 'shrink' : 'grow'" :size="19" /></button>
+          <label><input class="only-read" type="file" :accept="MEDIA_TYPES" :aria-label="`Cambiar ${sCellWhat} por otra cosa`" @change="fillCell(oSession, oDesk.cell, filesOf($event).slice(0, 1))" /><Icon name="photo" :size="19" /></label>
+          <button type="button" :aria-label="`Girar ${sCellWhat}`" @click.stop="changeCell('turn')"><Icon name="turn" :size="19" /></button>
+          <button type="button" :aria-label="`Voltear ${sCellWhat}`" @click.stop="changeCell('mirror')"><Icon name="mirror" :size="19" /></button>
+          <button type="button" :aria-label="isCovering(oSession.doc.value, oCellPhoto) ? 'Que se vea entero' : 'Llenar el hueco'" @click.stop="changeCell('size')"><Icon :name="isCovering(oSession.doc.value, oCellPhoto) ? 'shrink' : 'grow'" :size="19" /></button>
+          <button v-if="isMoving(oCellPhoto) && oCellPhoto.clip.sound" type="button" aria-label="Que suene este vídeo" :aria-pressed="bHeard" @click.stop="toggleSound"><Icon :name="bHeard ? 'sound' : 'mute'" :size="19" /></button>
         </template>
-        <button type="button" :aria-label="oCellPhoto ? 'Quitar la foto' : 'Quitar el hueco'" @click.stop="dropCellPhoto"><Icon name="bin" :size="19" /></button>
+        <button type="button" :aria-label="oCellPhoto ? `Quitar ${sCellWhat}` : 'Quitar el hueco'" @click.stop="dropCellPhoto"><Icon name="bin" :size="19" /></button>
       </div>
       <img v-if="oCells.ghost.seen" class="ghost" :src="oCells.ghost.thumb" alt="" :style="{ transform: `translate(${oCells.ghost.x}px, ${oCells.ghost.y}px) translate(-50%, -60%)` }" />
       <svg v-if="aCorners.length || oRamp || oGuides.x !== undefined || oGuides.y !== undefined" class="lines" aria-hidden="true" :width="oStage.w" :height="oStage.h">
@@ -810,6 +818,8 @@ circle.full { fill: #fff; }
 .cell { fill: none; stroke: var(--accent); stroke-width: 2.5; }
 .cell.aim { fill: rgb(255 79 168 / 0.25); stroke: #fff; }
 .empty { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: rgb(20 20 20 / 0.82); cursor: pointer; }
+.long { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--r-control); background: rgb(20 20 20 / 0.72); font-size: 0.8125rem; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.long path { fill: #fff; }
 .ghost { position: absolute; left: 0; top: 0; width: 108px; height: 108px; object-fit: cover; border: 2px solid #fff; border-radius: var(--r-control); opacity: 0.92; pointer-events: none; }
 .acts button:disabled { opacity: 0.35; }
 .acts [aria-pressed='true'] { color: var(--accent-soft); }

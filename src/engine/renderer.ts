@@ -3,7 +3,7 @@
 import { inset, spotsOf, type Shape } from '../collage/grid'
 import { widen } from './colour'
 import { BLENDS, CORNERS, follow, intoLayer, ontoDoc, WHOLE, type Blend, type Box, type Spot, type Stand } from './recipe'
-import { BLUR, COPY, LAYER, MEASURE, SHOW, SPLIT, VERTEX } from './shaders'
+import { BLUR, COPY, LAYER, MEASURE, SHOW, SPLIT, STAND, VERTEX } from './shaders'
 import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
 export type Picture = TexImageSource
@@ -71,6 +71,13 @@ interface Sheet {
 interface Program {
   program: WebGLProgram
   at: (sName: string) => WebGLUniformLocation | null
+}
+/** Where the frames of a video go one after another, already as they are going to be seen. */
+export interface Reel {
+  texture: WebGLTexture
+  around?: Around
+  raw: WebGLTexture
+  sheets: Sheet[]
 }
 const MOST_CORNERS = 8
 /** Longest side of the small copy on which the surroundings are worked out. */
@@ -202,6 +209,35 @@ export class Renderer {
   }
   forgetAround(oAround?: Around): void {
     if (oAround) this.forget(oAround.zones, oAround.soft)
+  }
+
+  // ---- Videos ----------------------------------------------------------------------------------
+
+  /** With `bAround`, what surrounds each point of it is going to be needed. */
+  reel(iWide: number, iHigh: number, bAround: boolean): Reel {
+    const oSheet = this.sheet(iWide, iHigh)
+    const { w, h } = smallSize(iWide, iHigh)
+    return { texture: oSheet.texture, raw: this.blank(0, 0), sheets: bAround ? [oSheet, this.sheet(w, h)] : [oSheet] }
+  }
+  /** Changes what a reel shows. The picture comes turned some quarters, and maybe as in a mirror. */
+  film(oReel: Reel, oPicture: Picture, iQuarters = 0, bFlip = false, fReach = 1): void {
+    const oGl = this.gl
+    this.upload(oPicture, oReel.raw, true)
+    const [oSheet, oSmall] = oReel.sheets
+    const { program: oProgram, at } = this.program(STAND)
+    oGl.useProgram(oProgram)
+    oGl.uniform1i(at('uQuarters'), iQuarters)
+    oGl.uniform1i(at('uFlip'), bFlip ? 1 : 0)
+    this.pass(STAND, oReel.raw, oSheet)
+    if (!oSmall) return
+    this.pass(STAND, oReel.raw, oSmall)
+    this.forgetAround(oReel.around)
+    oReel.around = this.around(oSmall.texture, oSmall.w, oSmall.h, fReach)
+  }
+  forgetReel(oReel: Reel): void {
+    this.forgetAround(oReel.around)
+    this.forget(oReel.raw)
+    this.drop(oReel.sheets)
   }
 
   // ---- Surroundings ----------------------------------------------------------------------------

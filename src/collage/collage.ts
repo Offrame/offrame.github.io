@@ -3,7 +3,7 @@
 
 import { WHOLE, type Box, type Spot } from '../engine/recipe'
 import type { Look } from '../engine/renderer'
-import { addLayer, aspectOf, freeName, lookOf, newId, photoLayer, type Doc, type Layer, type PhotoLayer, type Place } from '../project/model'
+import { addLayer, aspectOf, freeName, lookOf, newId, photoLayer, type Clip, type Doc, type Layer, type PhotoLayer, type Place } from '../project/model'
 import { areaOf, boxOf, dropCell, MOST_CELLS, shapesOf, templatesFor, type Cell, type Grid, type Shape, type Template } from './grid'
 
 /** A photo that is in the device, ready to be put somewhere. */
@@ -11,6 +11,8 @@ export interface Ready {
   picture: string
   ratio: number
   lively?: boolean
+  /** It is a video, and the picture is its first instant. */
+  clip?: Clip
   w?: number
   h?: number
 }
@@ -155,14 +157,15 @@ export function newCollage(aPhotos: Ready[], fRatio = 4 / 5): Doc {
   return aSome.reduce((oDoc, oPhoto, i) => putPhoto(oDoc, oGrid.cells[i].id, oPhoto), oEmpty)
 }
 /** Puts a photo in a cell. If there was one, the new one takes its light and its filter, and nothing of what was done to its picture. */
-export function putPhoto(oDoc: Doc, sCell: string, { picture: sPicture, ratio: fRatio }: Ready): Doc {
+export function putPhoto(oDoc: Doc, sCell: string, { picture: sPicture, ratio: fRatio, clip: oClip }: Ready): Doc {
   const oShape = shapesIn(oDoc).get(sCell)
   if (!oShape) return oDoc
   const fAspect = aspectOf(oDoc)
   const oWas = photoAt(oDoc, sCell)
-  const oNew = photoLayer(oWas?.name ?? freeName(oDoc, 'Foto'), sPicture, fRatio)
+  const sName = oWas && !oWas.clip === !oClip ? oWas.name : freeName(oDoc, oClip ? 'Vídeo' : 'Foto')
+  const oNew = { ...photoLayer(sName, sPicture, fRatio), ...(oClip && { clip: oClip }) }
   const oPlace = settled(oNew.place, fRatio, boxOf(oShape.points), fAspect)
-  if (oWas) return { ...oDoc, layers: oDoc.layers.map((oLayer) => (oLayer === oWas ? { ...oWas, picture: sPicture, ratio: fRatio, place: oPlace, fixes: undefined, mask: undefined, recipe: { ...oWas.recipe, fix: 0, scan: undefined } } : oLayer)) }
+  if (oWas) return { ...oDoc, layers: oDoc.layers.map((oLayer) => (oLayer === oWas ? { ...oWas, name: sName, picture: sPicture, clip: oClip, ratio: fRatio, place: oPlace, fixes: undefined, mask: undefined, recipe: { ...oWas.recipe, fix: 0, scan: undefined } } : oLayer)) }
   // With the other photos, under what is on top of all of them
   const sAbove = celled(oDoc).at(-1)?.id
   const oLayer = { ...oNew, cell: sCell, place: oPlace }

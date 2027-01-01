@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* Taking things away from a photo, or copying one part of it onto another. */
 import { computed, onBeforeUnmount, toRaw, watch } from 'vue'
-import { changeLayer, faceOf } from '../project/model'
+import { changeLayer, movingIn, faceOf } from '../project/model'
 import Ruler from '../ui/Ruler.vue'
 import { sayError } from '../ui/notice'
 import { photoIn, useDesk, usePreview, useSession } from './desk'
@@ -46,7 +46,8 @@ onBeforeUnmount(() => {
     <div class="line"><span>Tamaño</span><Ruler label="Tamaño del pincel" :value="oErase.size" :min="6" :max="160" :rest="40" @change="oErase.size = $event" /></div>
     <div v-if="oErase.way === 'clone'" class="line"><span>Suavidad</span><Ruler label="Suavidad del borde" :value="oErase.soft" :min="0" :rest="50" unit=" %" @change="oErase.soft = $event" /></div>
     <p class="hint">
-      <template v-if="!oPhoto">La foto está oculta. Enséñala en Capas para poder arreglarla.</template>
+      <template v-if="!oPhoto && movingIn(oSession.doc.value).length">El borrador es para fotos. Toca una para arreglarla.</template>
+      <template v-else-if="!oPhoto">La foto está oculta. Enséñala en Capas para poder arreglarla.</template>
       <template v-else-if="oErase.way === 'fill'">Pinta encima de lo que sobra, o rodéalo. Se rellena copiando lo que hay alrededor, sin IA: en cielo, pared, suelo o agua queda mejor que entre cosas muy distintas.</template>
       <template v-else-if="!oErase.origin">Toca en la foto el sitio del que quieres copiar.</template>
       <template v-else>Pinta donde quieras ponerlo. La cruz marca de dónde sale.</template>

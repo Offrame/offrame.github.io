@@ -370,6 +370,20 @@ out vec4 oColor;
 uniform sampler2D uLayer;
 void main() { oColor = texture(uLayer, vAt); }`
 
+/** A frame of a video comes as the camera recorded it, often lying down. Here it stands up. */
+export const STAND = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+uniform int uQuarters;
+uniform bool uFlip;
+void main() {
+  vec2 p = uFlip ? vec2(1.0 - vAt.x, vAt.y) : vAt;
+  // Made smaller, it is taken from a copy a little finer than what would be enough: it stays sharp
+  oColor = texture(uLayer, uQuarters == 1 ? vec2(p.y, 1.0 - p.x) : uQuarters == 2 ? 1.0 - p : uQuarters == 3 ? vec2(1.0 - p.y, p.x) : p, -0.5);
+}`
+
 // ---- What surrounds each point -------------------------------------------------------------------
 /* A guided filter: it tells the light of each zone from the detail in it without spilling over the edges,
    which is what leaves bright rims around things in cheap adjustments. It is worked out on a small copy. */
