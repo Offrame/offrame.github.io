@@ -3,6 +3,7 @@
 import { computed, watch } from 'vue'
 import { actsOf, JOINS } from '../film/joins'
 import { copyPiece, fittingOf, isOver, isPiece, joinAll, lengthOf, piecesOf, removePiece, removeTune, seenAlways, setJoin, setTake, setTune, slotsOf, splitAt, splitTune, tuneLength, widthFor, type Piece } from '../film/strip'
+import { lostIn } from '../film/mend'
 import { aspectOf, changeLayer, findLayer, newId, type Join, type JoinId } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import type { IconName } from '../ui/icons'
@@ -10,7 +11,7 @@ import { once, say } from '../ui/notice'
 import { MEDIA_TYPES } from '../ui/picking'
 import Ruler from '../ui/Ruler.vue'
 import { useDeck, useDesk, useSession, type ToolId } from './desk'
-import { addOver, addPieces, holdNow, swapFor, turnRound } from './filming'
+import { addOver, addPieces, holdNow, holdSteady, makeBetter, swapFor, turnRound } from './filming'
 import { filesOf } from './sharing'
 import Timeline from './Timeline.vue'
 
@@ -77,6 +78,13 @@ interface Act {
   off?: boolean
 }
 const open = (sView: typeof oDesk.film.view) => (): void => void (oDesk.film.view = sView)
+/** What has to be found out the first time it is asked for. */
+async function steady(sId: string): Promise<void> {
+  if ((await holdSteady(oSession, oDeck, sId)) && oTaken.value?.id === sId) oDesk.film.view = 'steady'
+}
+async function better(sId: string): Promise<void> {
+  if (((isBetter.value && oTaken.value?.recipe.scan) || (await makeBetter(oSession, sId))) && oTaken.value?.id === sId) oDesk.film.view = 'better'
+}
 const aActs = computed<Act[]>(() => {
   const oOne = oLayer.value
   const aNew: Act[] = [{ name: 'Añadir', icon: 'plus', many: true, files: (aFiles) => void addPieces(oSession, oDeck, aFiles) }, { name: 'Superponer', icon: 'over', many: true, files: (aFiles) => void addOver(oSession, oDeck, aFiles) }]
@@ -90,6 +98,7 @@ const aActs = computed<Act[]>(() => {
   return [
     ...(isOver(oOne) ? [] : aNew), oSplit, ...(bSounds.value ? [oVolume] : []), ...(oClip ? [{ name: 'Velocidad', icon: 'speed' as IconName, act: open('speed') }] : []),
     ...(isPiece(oOne) ? [{ name: 'Capturar', icon: 'camera' as IconName, act: () => void holdNow(oSession, oDeck) }] : []), { name: 'Encuadre', icon: 'frame', act: open('frame') },
+    ...(oClip ? [{ name: 'Mejorar', icon: 'better' as IconName, act: () => void better(oOne.id) }, { name: 'Estabilizar', icon: 'shake' as IconName, act: () => void steady(oOne.id) }] : []),
     ...(oClip ? [{ name: oAhead ? 'Del derecho' : 'Al revés', icon: 'rewind' as IconName, act: () => void turnRound(oSession, oDeck, oOne.id) }] : []),
     { name: 'Cambiar', icon: 'swap', files: (aFiles) => void swapFor(oSession, oOne.id, aFiles) }, ...aEnd, ...(isOver(oOne) ? aNew : []),
   ]
@@ -102,7 +111,7 @@ function close(): void {
 watch([oLayer, oTune], ([oNow, oSound], [oWas, oHad]) => {
   const { view: sView } = oDesk.film
   if (sView === 'join' || (oNow?.id === oWas?.id && oSound?.id === oHad?.id)) return
-  if ((sView === 'volume' && !bSounds.value) || (sView === 'speed' && !oTaken.value?.clip) || (sView === 'frame' && !oTaken.value)) close()
+  if ((sView === 'volume' && !bSounds.value) || (['speed', 'steady', 'better'].includes(sView) && (!oTaken.value?.clip || sView !== 'speed')) || (sView === 'frame' && !oTaken.value)) close()
 })
 
 // ---- How fast ----------------------------------------------------------------------------------
@@ -130,6 +139,28 @@ function setLoud(oChange: { volume?: number; fadeIn?: number; fadeOut?: number }
   else if (oTaken.value) oSession.editWhole(setTake(whole.value, oTaken.value.id, oChange), sWhat, `loud ${oTaken.value.id} ${sJoin}`)
 }
 const FADE_MOST = computed(() => Math.round(Math.min(5, (oLoud.value?.long ?? 5) / 2) * 10))
+
+// ---- How it was recorded -----------------------------------------------------------------------
+
+const fLost = computed(() => (oTaken.value ? Math.round(lostIn(oTaken.value) * 100) : 0))
+const setSteady = (fValue: number): void => oTaken.value && oSession.editWhole(setTake(whole.value, oTaken.value.id, { steady: fValue }), 'Estabilizar', `steady ${oTaken.value.id}`)
+function unsteady(): void {
+  if (oTaken.value) oSession.editWhole(setTake(whole.value, oTaken.value.id, { steady: undefined }), 'Sin estabilizar')
+  close()
+}
+const isBetter = computed(() => !!oTaken.value && !!(oTaken.value.recipe.fix || oTaken.value.recipe.sharpen || oTaken.value.take.calm))
+function setBetter(oChange: { fix?: number; sharpen?: number; calm?: number }): void {
+  const oOne = oTaken.value
+  if (!oOne) return
+  const { calm: fCalm, ...oLight } = oChange
+  const [sWhat] = Object.keys(oChange)
+  oSession.editWhole(changeLayer(whole.value, oOne.id, fCalm === undefined ? { recipe: { ...oOne.recipe, ...oLight } } : { take: { ...oOne.take, calm: fCalm } }), { fix: 'Luz y color', sharpen: 'Nitidez', calm: 'Quitar ruido' }[sWhat]!, `better ${sWhat} ${oOne.id}`)
+}
+function worsen(): void {
+  const oOne = oTaken.value
+  if (oOne) oSession.editWhole(changeLayer(whole.value, oOne.id, { recipe: { ...oOne.recipe, fix: 0, sharpen: 0 }, take: { ...oOne.take, calm: undefined } }), 'Sin mejorar')
+  close()
+}
 
 // ---- From one to the next ----------------------------------------------------------------------
 
@@ -193,12 +224,23 @@ watch(() => oDesk.film.view, (sView) => sView === 'frame' && once('frame', 'Muev
 
     <template v-else>
       <Timeline v-if="!oDesk.wide" slim />
-      <div class="head"><h2>{{ { speed: 'Velocidad', volume: 'Volumen', join: 'Cambio entre piezas', frame: 'Encuadre' }[oDesk.film.view] }}</h2><button v-if="oDesk.film.view === 'join' && piecesOf(whole).length > 2" type="button" @click="joinEvery">{{ oJoin ? 'En todas' : 'Quitar todos' }}</button><button type="button" class="done" @click="close">Listo</button></div>
+      <div class="head"><h2>{{ { speed: 'Velocidad', volume: 'Volumen', join: 'Cambio entre piezas', frame: 'Encuadre', steady: 'Estabilizar', better: 'Mejorar' }[oDesk.film.view] }}</h2><button v-if="oDesk.film.view === 'steady'" type="button" @click="unsteady">Quitar</button><button v-if="oDesk.film.view === 'better'" type="button" @click="worsen">Quitar</button><button v-if="oDesk.film.view === 'join' && piecesOf(whole).length > 2" type="button" @click="joinEvery">{{ oJoin ? 'En todas' : 'Quitar todos' }}</button><button type="button" class="done" @click="close">Listo</button></div>
 
       <template v-if="oDesk.film.view === 'speed' && oTaken">
         <div class="line"><Ruler label="Velocidad" :value="Math.round(Math.log10(fSpeed) * 100)" @change="setSpeed(10 ** ($event / 100))" @done="oSession.settle()" /><b class="wide">{{ plainNumber(fSpeed) }}×</b></div>
         <div class="strip chips" role="radiogroup" aria-label="Velocidades habituales"><button v-for="fOne in SPEEDS" :key="fOne" type="button" role="radio" class="chip" :aria-checked="fOne === fSpeed" @click="setSpeed(fOne, true)">{{ plainNumber(fOne) }}×</button></div>
         <p class="hint">{{ sJumps || `Dura ${plainNumber(lengthOf(oTaken.take))} segundos` }}</p>
+      </template>
+
+      <template v-else-if="oDesk.film.view === 'steady' && oTaken">
+        <div class="line"><span>Fuerza</span><Ruler label="Fuerza" :value="oTaken.take.steady ?? 0" :min="0" :max="100" :rest="50" @change="setSteady" @done="oSession.settle()" /><b>{{ oTaken.take.steady ?? 0 }}</b></div>
+        <p class="hint">{{ fLost ? `Se recorta un ${fLost} % por los lados` : 'No hace falta recortar' }}</p>
+      </template>
+
+      <template v-else-if="oDesk.film.view === 'better' && oTaken">
+        <div class="line"><span>Luz y color</span><Ruler label="Luz y color" :value="oTaken.recipe.fix" :min="0" :max="100" @change="setBetter({ fix: $event })" @done="oSession.settle()" /><b>{{ oTaken.recipe.fix }}</b></div>
+        <div class="line"><span>Nitidez</span><Ruler label="Nitidez" :value="oTaken.recipe.sharpen" :min="0" :max="100" @change="setBetter({ sharpen: $event })" @done="oSession.settle()" /><b>{{ oTaken.recipe.sharpen }}</b></div>
+        <div class="line"><span>Quitar ruido</span><Ruler label="Quitar ruido" :value="oTaken.take.calm ?? 0" :min="0" :max="100" @change="setBetter({ calm: $event })" @done="oSession.settle()" /><b>{{ oTaken.take.calm ?? 0 }}</b></div>
       </template>
 
       <template v-else-if="oDesk.film.view === 'volume' && oLoud">

@@ -8,7 +8,7 @@ import { isMoving, type Doc, type PhotoLayer } from '../project/model'
 import type { Session } from '../project/session'
 import { Mixer } from './mixer'
 import { filmSeconds, lastInstant, onGrid, RATE, seenAt, slotsOf } from './strip'
-import { framesOf, isSameFeed } from './feed'
+import { framesOf, isSameFeed, isSameMend } from './feed'
 import { voicesOf } from './voices'
 
 const LATE = 0.07
@@ -39,7 +39,7 @@ export class Deck {
     else if (!this.playing.value && bFrames) {
       this.time.value = this.oSession.time.value
       void this.refresh()
-    }
+    } else if (!this.playing.value && !isSameMend(oIs, oWas)) void this.refresh()
   }
 
   /** Goes to an instant. The finger goes faster than the videos can be opened: only where it is now matters. */

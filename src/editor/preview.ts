@@ -9,6 +9,7 @@ import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { reachAround, Renderer, type Around, type Drawn, type Reel } from '../engine/renderer'
 import { scanOf, SILENT } from '../engine/tone'
+import { mendOf } from '../film/mend'
 import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Back, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
 import { asSeen, boxAround, fadedOf } from '../project/groups'
@@ -233,7 +234,7 @@ export class Preview {
     oHeld ??= { clip: sClip, reel: this.oRenderer.reel(Math.max(2, Math.round(oFrame.displayWidth * fScale)), Math.max(2, Math.round(oFrame.displayHeight * fScale)), fReach > 0, this.oRaw) }
     this.mReels.delete(oLayer.id)
     this.mReels.set(oLayer.id, oHeld)
-    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach)
+    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach, this.original ? undefined : mendOf(oLayer, oFrame.timestamp))
     this.iFilmed++
     if (bNew) this.tell.ready()
   }

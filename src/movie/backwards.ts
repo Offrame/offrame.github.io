@@ -2,19 +2,19 @@
    last to the first, and each one is turned round. */
 
 import { AudioBufferSource, CanvasSource, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, Mp4OutputFormat, Output, QUALITY_HIGH, QUALITY_VERY_HIGH } from 'mediabunny'
+import { MOST_BACK } from '../film/strip'
 import { Bundle } from './bundle'
 import { MovingClip, readClip, Track, type ClipSource } from './clips'
 
 /** What the pictures that are waiting for their turn can take up, in bytes. */
 const ROOM = 190e6
-const MOST_RATE = 60
 /** Of the sound, in seconds. */
 const BREATH = 2
 
 export async function backwards(oFrom: ClipSource, fFrom: number, fTo: number, onProgress: (fDone: number) => void): Promise<Blob> {
   const { w: iWide, h: iHigh, rate: iReal, seconds: fSeconds, sound: bSound } = await readClip(oFrom)
   const [w, h] = [Math.round(iWide / 2) * 2, Math.round(iHigh / 2) * 2]
-  const iRate = Math.max(1, Math.min(MOST_RATE, iReal || 30))
+  const iRate = Math.max(1, Math.min(MOST_BACK, iReal || 30))
   const iFrames = Math.max(1, Math.round((fTo - fFrom) * iRate))
   const iEach = Math.max(4, Math.floor(ROOM / (w * h * 4)))
   const sCodec = await getFirstEncodableVideoCodec(['avc', 'hevc'], { width: w, height: h })

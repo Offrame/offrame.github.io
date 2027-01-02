@@ -3,7 +3,7 @@
 import { inset, spotsOf, type Shape } from '../collage/grid'
 import { widen } from './colour'
 import { BLENDS, CORNERS, follow, intoLayer, ontoDoc, WHOLE, type Blend, type Box, type Spot, type Stand } from './recipe'
-import { BLUR, COPY, LAYER, MEASURE, SHOW, SPLIT, STAND, VERTEX } from './shaders'
+import { BLUR, CALM, COPY, LAYER, MEASURE, SHOW, SPLIT, STAND, VERTEX } from './shaders'
 import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
 export type Picture = TexImageSource
@@ -80,6 +80,15 @@ export interface Reel {
   /** Others use the same one, one after another. */
   lent?: boolean
   sheets: Sheet[]
+  /** For taking its noise away: the frame as it came, and how it was the last time, twice. */
+  calm?: Sheet[]
+}
+/** What is done to each frame before anything else. */
+export interface Mend {
+  /** Where each point comes from: see `Move`. */
+  move?: [number, number, number, number]
+  /** How much of its noise goes away, from 0 to 1. */
+  calm?: number
 }
 const MOST_CORNERS = 8
 /** Longest side of the small copy on which the surroundings are worked out. */
@@ -235,7 +244,7 @@ export class Renderer {
     return { texture: oSheet.texture, raw: oRaw ?? this.blank(0, 0), lent: !!oRaw, sheets: bAround ? [oSheet, this.sheet(w, h)] : [oSheet] }
   }
   /** Changes what a reel shows. The picture comes turned some quarters, and maybe as in a mirror. */
-  film(oReel: Reel, oPicture: Picture, iQuarters = 0, bFlip = false, fReach = 1): void {
+  film(oReel: Reel, oPicture: Picture, iQuarters = 0, bFlip = false, fReach = 1, { move: aMove = [1, 0, 0, 0], calm: fCalm = 0 }: Mend = {}): void {
     const oGl = this.gl
     this.upload(oPicture, oReel.raw, true)
     const [oSheet, oSmall] = oReel.sheets
@@ -243,11 +252,35 @@ export class Renderer {
     oGl.useProgram(oProgram)
     oGl.uniform1i(at('uQuarters'), iQuarters)
     oGl.uniform1i(at('uFlip'), bFlip ? 1 : 0)
-    this.pass(STAND, oReel.raw, oSheet)
+    oGl.uniform4f(at('uMove'), ...aMove)
+    oGl.uniform1f(at('uRatio'), oSheet.w / oSheet.h)
+    if (fCalm) this.calm(oReel, oSheet, fCalm)
+    else {
+      if (oReel.calm) this.drop(oReel.calm.splice(0))
+      oReel.calm = undefined
+      this.pass(STAND, oReel.raw, oSheet)
+    }
     if (!oSmall) return
     this.pass(STAND, oReel.raw, oSmall)
     this.forgetAround(oReel.around)
     oReel.around = this.around(oSmall.texture, oSmall.w, oSmall.h, fReach)
+  }
+  private calm(oReel: Reel, oSheet: Sheet, fCalm: number): void {
+    const oGl = this.gl
+    const { w, h } = oSheet
+    const bFresh = !oReel.calm
+    // With more shades than what is seen: with the same ones, a trace of what was there would never go away
+    const [oNow, oPast, oNext] = (oReel.calm ??= [this.sheet(w, h), this.sheet(w, h, this.bFine), this.sheet(w, h, this.bFine)])
+    this.pass(STAND, oReel.raw, oNow)
+    const { program: oProgram, at } = this.program(CALM)
+    oGl.useProgram(oProgram)
+    oGl.uniform1i(at('uPast'), 1)
+    oGl.uniform1f(at('uCalm'), fCalm)
+    oGl.uniform1i(at('uFresh'), bFresh ? 1 : 0)
+    this.hold(1, oPast.texture)
+    this.pass(CALM, oNow.texture, oNext, [1 / w, 1 / h])
+    this.pass(COPY, oNext.texture, oSheet)
+    oReel.calm = [oNow, oNext, oPast]
   }
   /** Works out what surrounds each point of what a reel is already showing. */
   surround(oReel: Reel, fReach: number): void {
@@ -261,7 +294,7 @@ export class Renderer {
   forgetReel(oReel: Reel): void {
     this.forgetAround(oReel.around)
     if (!oReel.lent) this.forget(oReel.raw)
-    this.drop(oReel.sheets)
+    this.drop([...oReel.sheets, ...(oReel.calm ?? [])])
   }
 
   // ---- Surroundings ----------------------------------------------------------------------------

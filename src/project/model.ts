@@ -105,6 +105,16 @@ export interface Take {
   fadeIn?: number
   fadeOut?: number
   join?: Join
+  /** How still it is made, from 0 to 100, once it is known how its camera moved. */
+  steady?: number
+  /** How much of its noise is taken away, from 0 to 100. */
+  calm?: number
+}
+/** How the camera of a video moved: at some instants of it, in thousandths of a second, where it was, how it was turned and how close. */
+export interface Shake {
+  times: number[]
+  /** Four for each instant. */
+  path: number[]
 }
 /** Layers that are hidden, held still and faded at once. */
 export interface Group {
@@ -135,7 +145,8 @@ export interface PhotoLayer extends LayerBase {
   /** In a film, the part of it that is used. Without a span of its own, it is one of the pieces that go one after another. */
   take?: Take
   /** The same video as it was recorded, when what is seen is it going backwards, and the second of it at which the other one begins. */
-  ahead?: { clip: Clip; to: number }
+  ahead?: { clip: Clip; to: number; shake?: Shake }
+  shake?: Shake
 }
 /** A video or a sound, kept in pieces so that it never has to be whole in memory. */
 export interface Clip {

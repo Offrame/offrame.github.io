@@ -1,10 +1,11 @@
 /* What is done to a film that takes a while: bringing videos and sounds, taking a photo of an instant, or turning a video round. */
 
 import type { Deck } from '../film/deck'
+import { isMeasured, mendOf } from '../film/mend'
 import { addTune, cutNear, holdAt, insertPieces, isPiece, layOver, piecesOf, slotAt, slotsOf, sourceAt, spanOf, swapPiece, turnAhead, turnBack } from '../film/strip'
 import { bringAll, named } from '../project/bring'
 import { keepClip, openClip, takeSound } from '../project/clips'
-import { findLayer, newId } from '../project/model'
+import { changeLayer, findLayer, newId, type PhotoLayer } from '../project/model'
 import { takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
 import { meanwhile, opening, say, sayError, waiting } from '../ui/notice'
@@ -70,7 +71,7 @@ export const holdNow = (oSession: Session, oDeck: Deck): Promise<void> => oSessi
     let oStill = { picture: sPicture, ratio: fRatio }
     if (oClip) {
       const { pictureAt } = await import('../movie/clips')
-      const oBlob = await meanwhile('Capturando el momento…', pictureAt(openClip(oClip), sourceAt(oTake, fTime - fFrom), MOST_STILL))
+      const oBlob = await meanwhile('Capturando el momento…', pictureAt(openClip(oClip), sourceAt(oTake, fTime - fFrom), MOST_STILL, (fStamp) => mendOf(oSlot.piece, fStamp)))
       const oPhoto = await takePhoto(new File([oBlob], 'momento.jpg', { type: 'image/jpeg' }), newId(), oSession.id, false)
       oPhoto.kept.catch(() => say(`No se ha podido guardar la foto. ${NO_ROOM}`, true))
       oStill = { picture: oPhoto.id, ratio: oPhoto.note.w / oPhoto.note.h }
@@ -111,5 +112,57 @@ export const turnRound = (oSession: Session, oDeck: Deck, sId: string): Promise<
   } finally {
     oWait.end()
     void oAwake?.release()
+  }
+})())
+
+type Filmed = PhotoLayer & { clip: NonNullable<PhotoLayer['clip']>; take: NonNullable<PhotoLayer['take']> }
+const filmedIn = (oSession: Session, sId: string): Filmed | undefined => {
+  const oLayer = findLayer(oSession.whole.value, sId)
+  return oLayer?.kind === 'photo' && oLayer.clip && oLayer.take ? (oLayer as Filmed) : undefined
+}
+const STRENGTH = 50
+/** Takes its trembling away. The first time, how its camera moved has to be found out. */
+export const holdSteady = (oSession: Session, oDeck: Deck, sId: string): Promise<boolean> => oSession.during((async () => {
+  oDeck.stop()
+  const oLayer = filmedIn(oSession, sId)
+  if (!oLayer) return false
+  const { clip: oClip, take: oTake } = oLayer
+  let { shake: oShake } = oLayer
+  if (!isMeasured(oTake, oShake)) {
+    const oWait = waiting()
+    const oAwake = await navigator.wakeLock?.request('screen').catch(() => null)
+    try {
+      oWait.tell('Mirando cómo se mueve la cámara…')
+      const { measure } = await import('../film/measure')
+      oShake = await measure(openClip(oClip), oClip.seconds, oTake.from, oTake.to, (fDone) => oWait.tell(`Mirando cómo se mueve la cámara… ${Math.round(fDone * 100)} %`))
+    } catch (oError) {
+      sayError(oError)
+      return false
+    } finally {
+      oWait.end()
+      void oAwake?.release()
+    }
+  }
+  const oNow = filmedIn(oSession, sId)
+  if (!oNow || oNow.clip !== oClip) return false
+  const { value: oWhole } = oSession.whole
+  oSession.editWhole(changeLayer(oWhole, sId, { shake: oShake, take: { ...oNow.take, steady: oNow.take.steady || STRENGTH } }), 'Estabilizar')
+  return true
+})())
+const LIGHT = 65
+/** Its light, its colour, what is fine in it and its noise, as much as it needs of each. */
+export const makeBetter = (oSession: Session, sId: string): Promise<boolean> => oSession.during((async () => {
+  const oLayer = filmedIn(oSession, sId)
+  if (!oLayer) return false
+  try {
+    const { lacksOf } = await import('../film/measure')
+    const { scan: aScan, calm: iCalm, sharpen: iSharpen } = await meanwhile('Mirando qué le falta…', lacksOf(openClip(oLayer.clip), oLayer.clip.seconds, oLayer.take))
+    const oNow = filmedIn(oSession, sId)
+    if (!oNow || oNow.clip !== oLayer.clip) return false
+    oSession.editWhole(changeLayer(oSession.whole.value, sId, { recipe: { ...oNow.recipe, fix: LIGHT, scan: aScan, sharpen: Math.max(oNow.recipe.sharpen, iSharpen) }, take: { ...oNow.take, calm: iCalm } }), 'Mejorar')
+    return true
+  } catch (oError) {
+    sayError(oError)
+    return false
   }
 })())

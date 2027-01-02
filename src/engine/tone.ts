@@ -154,8 +154,10 @@ export function scanOf(aPixels: Uint8ClampedArray): number[] {
     const [fRed, fGreen, fBlue] = [aPixels[i] / 255, aPixels[i + 1] / 255, aPixels[i + 2] / 255]
     const fLight = 0.2126 * fRed + 0.7152 * fGreen + 0.0722 * fBlue
     aLight.push(fLight)
-    // The cast is looked for in what should be grey: a strong colour is the colour of the thing
-    if (Math.max(fRed, fGreen, fBlue) - Math.min(fRed, fGreen, fBlue) < 0.28 && fLight > 0.12 && fLight < 0.95) {
+    // The cast is looked for in what should be grey: a strong colour is the colour of the thing, and so is that of grass in the shade
+    const fMost = Math.max(fRed, fGreen, fBlue)
+    const fApart = fMost - Math.min(fRed, fGreen, fBlue)
+    if (fApart < 0.28 && fApart < fMost * 0.32 && fLight > 0.12 && fLight < 0.95) {
       aSum[0] += fRed
       aSum[1] += fGreen
       aSum[2] += fBlue

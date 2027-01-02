@@ -2,7 +2,7 @@
 
 import { ALL_FORMATS, AudioBufferSink, BlobSource, BufferTarget, Conversion, CustomSource, EncodedPacketSink, Input, Mp4OutputFormat, Output, QUALITY_HIGH, VideoSampleSink, type InputAudioTrack, type VideoSample } from 'mediabunny'
 import { WHOLE } from '../engine/recipe'
-import { Renderer } from '../engine/renderer'
+import { Renderer, type Mend } from '../engine/renderer'
 import { SILENT } from '../engine/tone'
 
 /** A file, or whatever can give any stretch of one. */
@@ -51,7 +51,7 @@ export const readClip = (oFrom: ClipSource): Promise<ClipFacts> =>
     return { w: iWide, h: iHigh, seconds: Number(fSeconds.toFixed(3)), sound: !!oSound, rate: Math.round(fRate) }
   })
 /** An instant of it, painted in the same way as all the others: when it begins to move, nothing changes. */
-export const pictureAt = (oFrom: ClipSource, fTime = 0, iMost = POSTER): Promise<Blob> =>
+export const pictureAt = (oFrom: ClipSource, fTime = 0, iMost = POSTER, mend?: (fStamp: number) => Mend | undefined): Promise<Blob> =>
   withIt(oFrom, async (oInput) => {
     const oTrack = await pictureOf(oInput)
     const oFrame = await new VideoSampleSink(oTrack).getSample(Math.max(0, await oTrack.getFirstTimestamp()) + fTime)
@@ -63,7 +63,7 @@ export const pictureAt = (oFrom: ClipSource, fTime = 0, iMost = POSTER): Promise
     const oRenderer = new Renderer(oCanvas)
     const oReel = oRenderer.reel(iWide, iHigh, false)
     try {
-      oRenderer.film(oReel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip)
+      oRenderer.film(oReel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, 1, mend?.(oFrame.timestamp))
       oRenderer.draw([{ texture: oReel.texture, look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT } }])
       return await oCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.95 })
     } finally {
@@ -126,6 +126,10 @@ export class MovingClip {
       for (const fTime of aTimes) yield fStart + Math.min(fLast, fTime % fSeconds)
     }
     return this.oSink.samplesAtTimestamps(own())
+  }
+  /** All those that there are from one instant to another, each with its own time. Whoever gets a frame has to close it. */
+  all(fFrom: number, fTo: number): AsyncGenerator<VideoSample, void, unknown> {
+    return this.oSink.samples(this.fStart + fFrom, this.fStart + fTo)
   }
   close(): void {
     this.oInput.dispose()

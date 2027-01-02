@@ -16,6 +16,8 @@ SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 HERE = Path(__file__).parent
 # One gets lighter as it goes, so that its grey says which instant it is, and its tone goes up half way. 4 s. The other is green, stands up, 3 s
 COUNT, GREEN = str(HERE / 'media/cuenta.mp4'), str(HERE / 'media/verde.mp4')
+# A white post in the middle of a landscape, seen by a camera that trembles seven points to each side. 2 s
+SHAKY = str(HERE / 'media/temblor.mp4')
 PHOTO = str(HERE.parent / 'src/assets/menu/alba.webp')
 MIDDLE = [[0.5, 0.5]]
 
@@ -261,6 +263,36 @@ with sync_playwright() as p:
     oPage.wait_for_timeout(1200)
     assert things() == aWas, (things(), aWas)
     shoot('again')
+    oPage.get_by_role('button', name='Guardar y volver al menú').click()
+
+    # A camera that trembles is made steady, and it is made better
+    oPage.get_by_label('Vídeo: elegir vídeos y fotos').set_input_files(SHAKY)
+    expect(oPage.get_by_role('region', name='Montaje')).to_be_visible()
+    oPage.wait_for_timeout(1000)
+    aTimes = [i / 30 + 0.01 for i in range(4, 56)]
+    aRow = [[0.4 + i * 0.002, 0.5] for i in range(101)]
+
+    def trembles(oMade) -> float:
+        """How many points the post goes from one frame to the next, as a mean."""
+        aAt = []
+        for aFrame in oMade['frames']:
+            aWhite = [aRow[i][0] for i, aColour in enumerate(aFrame) if min(aColour) > 190]
+            assert aWhite, 'The post is not where it should be'
+            aAt.append(sum(aWhite) / len(aWhite) * 320)
+        return sum(abs(fIs - fWas) for fWas, fIs in zip(aAt, aAt[1:])) / (len(aAt) - 1)
+
+    fBefore = trembles(made(aTimes, aRow))
+    act('Estabilizar')
+    expect(oPage.get_by_role('heading', name='Estabilizar')).to_be_visible()
+    shoot('steady')
+    oPage.get_by_role('button', name='Listo').click()
+    act('Mejorar')
+    expect(oPage.get_by_role('heading', name='Mejorar')).to_be_visible()
+    shoot('better')
+    oPage.get_by_role('button', name='Listo').click()
+    fAfter = trembles(made(aTimes, aRow))
+    assert fBefore > 4 and fAfter < 0.5, (fBefore, fAfter)
+    print(f'It trembled {fBefore:.1f} points from one frame to the next, and now {fAfter:.2f}')
     assert not aWrong, aWrong
     assert not aAsked, aAsked
     print('It is kept as it was. Nothing has gone out')

@@ -378,10 +378,49 @@ out vec4 oColor;
 uniform sampler2D uLayer;
 uniform int uQuarters;
 uniform bool uFlip;
+uniform vec4 uMove;     // Where each point comes from, when the frame is put in another place: its turn and size, and how far
+uniform float uRatio;
 void main() {
-  vec2 p = uFlip ? vec2(1.0 - vAt.x, vAt.y) : vAt;
+  vec2 q = (vAt - 0.5) * vec2(1.0, 1.0 / uRatio);
+  q = vec2(uMove.x * q.x + uMove.y * q.y, uMove.x * q.y - uMove.y * q.x) + uMove.zw;
+  q = clamp(q * vec2(1.0, uRatio) + 0.5, 0.0, 1.0);
+  vec2 p = uFlip ? vec2(1.0 - q.x, q.y) : q;
   // Made smaller, it is taken from a copy a little finer than what would be enough: it stays sharp
   oColor = texture(uLayer, uQuarters == 1 ? vec2(p.y, 1.0 - p.x) : uQuarters == 2 ? 1.0 - p : uQuarters == 3 ? vec2(1.0 - p.y, p.x) : p, -0.5);
+}`
+
+/* What changes at every frame without anything moving is noise. Where a zone is as it was, most of what is seen is what there was;
+   where it is not, each point is mixed with the ones beside it that look like it. */
+export const CALM = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+uniform sampler2D uPast;
+uniform vec2 uStep;
+uniform float uCalm;
+uniform bool uFresh;
+void main() {
+  vec3 c = texture(uLayer, vAt).rgb;
+  vec3 now = vec3(0.0), was = vec3(0.0), sum = c;
+  float all = 1.0;
+  float like = 0.02 + 0.1 * uCalm;
+  for (int y = -2; y <= 2; y++)
+    for (int x = -2; x <= 2; x++) {
+      vec2 at = vAt + uStep * vec2(x, y);
+      vec3 n = texture(uLayer, at).rgb;
+      now += n;
+      was += texture(uPast, at).rgb;
+      vec3 d = n - c;
+      float w = (x == 0 && y == 0) ? 0.0 : exp(-dot(d, d) / (2.0 * like * like) - float(x * x + y * y) / 5.0);
+      sum += n * w;
+      all += w;
+    }
+  vec3 apart = abs(now - was) / 25.0;
+  float moved = smoothstep(0.012 + 0.014 * uCalm, 0.03 + 0.04 * uCalm, max(apart.r, max(apart.g, apart.b)));
+  float keep = uFresh ? 0.0 : (1.0 - moved) * (0.55 + 0.37 * uCalm);
+  vec3 even = mix(c, sum / all, uCalm * (1.0 - 0.7 * keep));
+  oColor = vec4(mix(even, texture(uPast, vAt).rgb, keep), 1.0);
 }`
 
 // ---- What surrounds each point -------------------------------------------------------------------

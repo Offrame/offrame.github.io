@@ -9,6 +9,7 @@ import { aspectOf, isMoving, type Doc, type Layer } from '../project/model'
 import { sourcesOf, type DocSource } from '../project/sources'
 import { framesOf } from './feed'
 import { pileUp, type PageOf } from './joins'
+import { mendOf } from './mend'
 import { isPiece, seenAt, spanOf } from './strip'
 
 interface Held {
@@ -80,7 +81,7 @@ export class FilmScene {
       oHeld.reel = reelFor(this.oRenderer, { w: oFrame.displayWidth, h: oFrame.displayHeight }, Math.ceil(Math.max(fWide, 1) * this.oSize.w), fReach > 0, this.oRaw)
       oHeld.drawn.texture = oHeld.reel.texture
     }
-    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach)
+    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach, mendOf(this.oDoc.layers.find((oLayer) => oLayer.id === sId), oFrame.timestamp))
     oHeld.drawn.around = oHeld.reel.around
   }
   private paint(oSeen: Doc, aSources: DocSource[], mFrames: Map<string, VideoSample>): void {

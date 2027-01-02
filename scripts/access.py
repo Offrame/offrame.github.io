@@ -43,8 +43,9 @@ with sync_playwright() as p:
             oPage.get_by_role('button', name='Cambio entre las dos piezas').click()
             check('Cambio')
             oPage.get_by_role('button', name='Listo').click()
-            for sAct in ('Volumen', 'Velocidad', 'Encuadre'):
+            for sAct in ('Volumen', 'Velocidad', 'Encuadre', 'Mejorar', 'Estabilizar'):
                 oPage.locator('.acts').get_by_role('button', name=sAct, exact=True).click()
+                expect(oPage.get_by_role('heading', name=sAct)).to_be_visible()
                 check(sAct)
                 oPage.get_by_role('button', name='Listo').click()
         oTools = oPage.locator('nav button')

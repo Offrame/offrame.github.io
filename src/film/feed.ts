@@ -15,6 +15,12 @@ export interface Shot {
   to: number
 }
 export const shotsOf = (oDoc: Doc): Shot[] => oDoc.layers.flatMap((oLayer) => (isMoving(oLayer) && oLayer.take && !oLayer.hidden ? [{ id: oLayer.id, clip: oLayer.clip, take: oLayer.take, ...spanOf(oDoc, oLayer) }] : []))
+/** Whether what is done to each of those frames is the same. */
+export function isSameMend(oOne: Doc, oOther: Doc): boolean {
+  const mendsOf = (oDoc: Doc) => oDoc.layers.flatMap((oLayer) => (oLayer.kind === 'photo' && oLayer.clip && oLayer.take ? [oLayer.take.steady, oLayer.take.calm, oLayer.shake] : []))
+  const [aOne, aOther] = [mendsOf(oOne), mendsOf(oOther)]
+  return aOne.length === aOther.length && aOne.every((oWhat, i) => oWhat === aOther[i])
+}
 /** Whether two films would ask for the same frames at the same instants. */
 export function isSameFeed(oOne: Doc, oOther: Doc): boolean {
   const [aOne, aOther] = [shotsOf(oOne), shotsOf(oOther)]

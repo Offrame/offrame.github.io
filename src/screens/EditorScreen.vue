@@ -53,6 +53,8 @@ const oStage = useTemplateRef('stage')
 const bOriginal = ref(false)
 const bExport = ref(false)
 const bDropping = ref(false)
+// A frame of a video is put right as it comes: for it to be seen as it was, it has to come again
+watch(bOriginal, () => void oDeck?.refresh())
 // The graphics chip may be taken away while the app is in the background: a new stage asks for it again
 const iLife = ref(0)
 
