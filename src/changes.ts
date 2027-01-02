@@ -6,6 +6,7 @@ export interface Change {
   what: string[]
 }
 export const CHANGES: Change[] = [
+  { name: '0.23', title: 'Textos y capas que entran y salen', what: ['Animar: lo que pones encima de un vídeo entra, sale o se mueve todo el tiempo', 'En los subtítulos, la animación es la misma para todos', 'Arreglado: al quitar el fondo, el recorte podía ir un fotograma por detrás'] },
   { name: '0.22', title: 'Seguir y quitar el fondo en vídeos', what: ['Toca una persona o lo que quieras y la cámara lo sigue, tan cerca como elijas', 'Quitar el fondo de un vídeo: queda solo lo que has tocado, para ponerlo encima de otro', 'Funciona dentro del dispositivo, sin conexión'] },
   { name: '0.21', title: 'Subtítulos automáticos', what: ['Subtítulos que se crean solos en Texto, sin que el sonido salga del dispositivo', 'Cambia el estilo, el tamaño o el sitio de uno y cambian todos', 'Resalta la palabra que se está diciendo, y da un color a cada voz'] },
   { name: '0.20', title: 'Estabilizar y mejorar vídeos', what: ['Estabilizar: quita el temblor de la mano, con la fuerza que elijas', 'Mejorar: corrige la luz y el color, enfoca y quita el ruido, sin IA', 'Corregir, en Ajustar, acierta más con el color cuando hay mucha hierba o árboles'] },

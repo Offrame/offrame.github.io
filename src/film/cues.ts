@@ -54,7 +54,7 @@ function dress(oLayer: TextLayer, oModel: TextLayer, oDoc: Doc, bColour: boolean
   const fSide = oStyle.align === 'left' || oStyle.align === 'justify' ? 1 : oStyle.align === 'right' ? -1 : 0
   const fAlong = ((oMade.place.w - oWhere.w) / 2) * fSide * (oWhere.flipX ? -1 : 1)
   const oPlace = { ...oMade.place, x: oWhere.x + Math.cos(oWhere.turn) * fAlong, y: oWhere.y + Math.sin(oWhere.turn) * fAlong * aspectOf(oDoc) }
-  return { ...oMade, place: oPlace, opacity: oModel.opacity, blend: oModel.blend }
+  return { ...oMade, place: oPlace, opacity: oModel.opacity, blend: oModel.blend, enter: oModel.enter, leave: oModel.leave, loop: oModel.loop }
 }
 /** Gives to all those of its set how one of them looks. */
 export function spread(oDoc: Doc, sId: string): Doc {

@@ -22,8 +22,9 @@ interface Held {
   /** When it is no longer needed. */
   until: number
 }
-/** How many times as large as now it gets to be. */
-const growthOf = (oLayer: Layer): number => (oLayer.kind === 'adjust' ? 1 : Math.max(1, ...(oLayer.poses ?? []).map(({ place: oPlace }) => (oPlace?.w ?? 0) / oLayer.place.w)))
+/** How many times as large as now it gets to be: now it may be coming in, and very small. */
+const growthOf = (oLayer: Layer, oOwn?: Layer): number =>
+  oLayer.kind === 'adjust' ? 1 : Math.max(1, (oOwn && 'place' in oOwn ? oOwn.place.w * (oOwn.loop ? 1.1 : oOwn.enter?.kind === 'pop' ? 1.08 : 1) : 0) / oLayer.place.w, ...(oLayer.poses ?? []).map(({ place: oPlace }) => (oPlace?.w ?? 0) / oLayer.place.w))
 
 export class FilmScene {
   private mHeld = new Map<string, Held>()
@@ -57,18 +58,18 @@ export class FilmScene {
       const { layer: oLayer } = oSource
       if (!oLayer) continue
       const oText = oLayer.kind === 'text' ? oLayer.text : undefined
+      const oOwn = this.oDoc.layers.find(({ id: sId }) => sId === oLayer.id)!
       const oHeld = this.mHeld.get(oLayer.id)
       if (oHeld) {
         if (oHeld.text === oText) continue
         this.oRenderer.forget(oHeld.drawn.texture)
         oHeld.text = oText
-        await pictureIn(this.oRenderer, oHeld.drawn, oSource, this.oSize, growthOf(oLayer))
+        await pictureIn(this.oRenderer, oHeld.drawn, oSource, this.oSize, growthOf(oLayer, oOwn))
         continue
       }
       this.oStop?.throwIfAborted()
-      const oOwn = this.oDoc.layers.find(({ id: sId }) => sId === oLayer.id)!
       const oDrawn = maskedIn(this.oRenderer, oSource, this.oSize)
-      if (!isMoving(oLayer)) await pictureIn(this.oRenderer, oDrawn, oSource, this.oSize, growthOf(oLayer))
+      if (!isMoving(oLayer)) await pictureIn(this.oRenderer, oDrawn, oSource, this.oSize, growthOf(oLayer, oOwn))
       this.mHeld.set(oLayer.id, { drawn: oDrawn, text: oText, until: spanOf(this.oDoc, oOwn).to })
     }
     for (const [sId, oHeld] of this.mHeld)

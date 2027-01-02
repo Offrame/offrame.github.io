@@ -9,6 +9,7 @@ import type { ModelId } from '../ai/models'
 import type { Mask, Picture, Point } from '../box/talk'
 import { Bundle } from '../movie/bundle'
 import { MovingClip, type ClipSource } from '../movie/clips'
+import { SURE } from './strip'
 import { EACH, trackOf, whereIn, type Where } from './figure'
 
 /** What is pointed at is looked at in this size, and then it is followed in a smaller one. */
@@ -45,7 +46,7 @@ export class Following {
   private constructor(readonly id: string, readonly first: ImageBitmap, private oFrom: ClipSource, private fSeconds: number, private oStretch: Stretch, private iAt: number, private oRoom: Room) {}
 
   static async open(sId: string, oFrom: ClipSource, fSeconds: number, oStretch: Stretch, tell: (sWhat: string, fDone?: number) => void): Promise<Following> {
-    await navigator.storage.persist?.()
+    await navigator.storage?.persist?.()
     if (await followToCome()) await bring(models(), (fDone) => tell('Descargando', fDone))
     tell('Preparando')
     // Everything is known thirty times a second, counting from the beginning of what is used
@@ -53,13 +54,14 @@ export class Following {
     const oClip = await MovingClip.open(oFrom, fSeconds)
     let oFirst: ImageBitmap | null = null
     try {
-      for await (const oFrame of oClip.frames([oStretch.from + iAt / EACH])) {
+      for await (const oFrame of oClip.frames([oStretch.from + iAt / EACH + SURE])) {
         if (!oFrame) continue
         const fScale = Math.min(1, SEEN / Math.max(oClip.w, oClip.h))
         const oSheet = new OffscreenCanvas(Math.round(oClip.w * fScale), Math.round(oClip.h * fScale))
         oFrame.draw(oSheet.getContext('2d')!, 0, 0, oSheet.width, oSheet.height)
         oFrame.close()
-        oFirst = oSheet.transferToImageBitmap()
+        oFirst = await createImageBitmap(oSheet)
+        oSheet.width = oSheet.height = 1
       }
     } finally {
       oClip.close()
@@ -128,7 +130,7 @@ export class Following {
       const oPicture = this.look(iSide, (oPen) => oPen.drawImage(this.first, 0, 0, iSide, iSide))
       await oRoom.ask('begin', { picture: oPicture }, [oPicture.points.buffer])
     }
-    const timeOf = (i: number): number => Math.min(this.fSeconds - 0.001, fFrom + i / EACH)
+    const timeOf = (i: number): number => Math.min(this.fSeconds - 0.001, fFrom + i / EACH + SURE)
     try {
       if (iAt < iAll - 1) {
         await begin()

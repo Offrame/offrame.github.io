@@ -59,7 +59,7 @@ export async function soundFor(oDoc: Doc, oStop: AbortSignal): Promise<Float32Ar
 /** Brings what is missing, listens, writes it down and, if it is asked for, tells the voices apart. */
 export async function listen(oDoc: Doc, sEar: Ear, bVoices: boolean, tell: (sWhat: string, fDone?: number) => void, oStop: AbortSignal): Promise<Listened> {
   tell('Descargando', 0)
-  await navigator.storage.persist?.()
+  await navigator.storage?.persist?.()
   await bring(modelsFor(sEar, bVoices), (fDone) => {
     oStop.throwIfAborted()
     tell('Descargando', fDone)

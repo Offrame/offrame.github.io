@@ -5,7 +5,7 @@ import { MovingClip } from '../movie/clips'
 import { openClip } from '../project/clips'
 import { isMoving, type Clip, type Doc, type Take } from '../project/model'
 import { SHAPE } from './shape'
-import { RATE, sourceAt, spanOf } from './strip'
+import { RATE, sourceAt, spanOf, SURE } from './strip'
 
 /** Something that moves, and when it is seen. */
 export interface Shot {
@@ -48,7 +48,7 @@ class Stream {
   constructor(oShot: Shot, aTimes: number[]) {
     this.oNext = (async () => {
       this.oClip = await MovingClip.open(openClip(oShot.clip), oShot.clip.seconds)
-      this.oFrames = this.oClip.frames(aTimes.map((fTime) => Math.max(0, Math.min(oShot.clip.seconds - HAIR, sourceAt(oShot.take, fTime - oShot.from)))))
+      this.oFrames = this.oClip.frames(aTimes.map((fTime) => Math.max(0, Math.min(oShot.clip.seconds - HAIR, sourceAt(oShot.take, fTime - oShot.from) + SURE))))
       return (await this.oFrames.next()).value ?? null
     })()
     // Whoever asks for it will know; until then, nobody is listening

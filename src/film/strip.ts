@@ -3,6 +3,7 @@
 
 import { coverOf, resized, wholeOf } from '../collage/collage'
 import { later, sung } from './cues'
+import { gestured } from './gestures'
 import { shakeBack } from './steady'
 import { aspectOf, CENTRED, findLayer, freeName, newId, photoLayer, type Clip, type Doc, type Film, type Join, type Layer, type PhotoLayer, type Place, type Pose, type Span, type Take, type Tune } from '../project/model'
 
@@ -16,6 +17,8 @@ export const PHOTO_SECONDS = 3
 export const STILL_SECONDS = 5
 /** The most pictures a second that a video going backwards has. */
 export const MOST_BACK = 60
+/** A frame begins right at the instant that is asked for, and for a rounding it would be the one before: it is asked for a little later. */
+export const SURE = 0.002
 export const onGrid = (fSeconds: number): number => Number((Math.round(fSeconds * RATE) / RATE).toFixed(4))
 
 export type Piece = PhotoLayer & { take: Take }
@@ -92,13 +95,16 @@ export function posed<T extends Layer>(oLayer: T, fLocal: number): T {
   return (oWas.place && oNext.place ? { ...oLayer, ...oOwn, place: placeBetween(oWas.place, oNext.place, fShare) } : { ...oLayer, ...oOwn }) as T
 }
 /** What there is at an instant, as a document of its own: whatever edits it does not have to know that there is time. */
-/** With `bSung`, the word that is being said is in its own colour: for seeing it, not for changing it. */
-export function seenAt(oWhole: Doc, fTime: number, bSung = false): Doc {
+/** With `bRuns`, as it is seen while the film runs: each thing comes in and goes away, and the word that is being said has its own colour. It is
+    for seeing it, not for changing it. */
+export function seenAt(oWhole: Doc, fTime: number, bRuns = false): Doc {
   if (!oWhole.film) return oWhole
   const aIn = slotsOf(oWhole).filter((oSlot) => isIn(oSlot, fTime))
   const aLayers = oWhole.layers.flatMap((oLayer) => {
     const oSpan = spanOf(oWhole, oLayer)
-    return isIn(oSpan, fTime) ? [posed(bSung ? sung(oLayer, fTime - oSpan.from) : oLayer, fTime - oSpan.from)] : []
+    if (!isIn(oSpan, fTime)) return []
+    const fLocal = fTime - oSpan.from
+    return [bRuns ? gestured(posed(sung(oLayer, fLocal), fLocal), fLocal, oSpan.to - oSpan.from) : posed(oLayer, fLocal)]
   })
   const oIs = aIn[1]
   const oNow: Film['now'] = oIs && { was: aIn[0].piece.id, is: oIs.piece.id, kind: oIs.piece.take.join!.kind, share: Math.max(0, Math.min(1, (fTime - oIs.from + STEP / 2) / oIs.shared)) }
@@ -292,6 +298,9 @@ export function splitAt(oDoc: Doc, sId: string, fTime: number): { doc: Doc; seco
   const oFirst = { ...oLayer, ...splitPoses(oLayer, fLocal, 0) } as Layer
   if (oLayer.span) {
     oFirst.span = { from: oSpan.from, to: onGrid(fTime) }
+    // Where it has been cut, it neither goes away nor comes
+    delete oFirst.leave
+    delete oSecond.enter
     oSecond.span = { from: onGrid(fTime), to: oLayer.span.to }
     Object.assign(oSecond, later(oLayer, fLocal))
   }

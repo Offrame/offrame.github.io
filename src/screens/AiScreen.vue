@@ -44,7 +44,7 @@ async function get(): Promise<void> {
   const oAwake = await navigator.wakeLock?.request('screen').catch(() => null)
   try {
     // So that the device does not throw them away when it runs short of space
-    await navigator.storage.persist?.()
+    await navigator.storage?.persist?.()
     await bring(ALL, (fDone) => (fBringing.value = fDone))
     iToCome.value = 0
   } catch (oError) {

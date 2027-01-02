@@ -181,7 +181,7 @@ export async function checkCollage(oFile: Blob, oScreen: HTMLCanvasElement, tell
 export async function checkStorage(tell: Progress): Promise<Outcome> {
   const NAME = 'offrame-prueba.bin'
   tell(0.1, 'Guardando un borrador de prueba')
-  const bKept = (await navigator.storage.persist?.()) ?? false
+  const bKept = (await navigator.storage?.persist?.()) ?? false
   const { quota: iQuota = 0 } = await navigator.storage.estimate()
   const oFolder = await navigator.storage.getDirectory()
   const aBytes = new Uint8Array(32 * 1024 * 1024)

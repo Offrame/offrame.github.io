@@ -76,6 +76,16 @@ interface LayerBase {
   span?: Span
   /** In a film, how it is at some instants. Between one and the next it goes little by little. */
   poses?: Pose[]
+  /** And how it comes in, how it goes away and how it moves all the time that it is there. */
+  enter?: Gesture
+  leave?: Gesture
+  loop?: LoopId
+}
+export type GestureId = 'fade' | 'pop' | 'grow' | 'rise' | 'fall' | 'left' | 'right' | 'spin'
+export type LoopId = 'beat' | 'float' | 'swing'
+export interface Gesture {
+  kind: GestureId
+  seconds: number
 }
 /** From one instant of the film to another, in seconds. */
 export interface Span {

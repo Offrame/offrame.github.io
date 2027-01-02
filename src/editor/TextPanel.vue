@@ -65,6 +65,12 @@ const setLetters = (oOwn: Partial<Letters>, sLabel: string, sJoin = ''): void =>
   void change((oBody) => wear(oBody, aNow, oOwn), sLabel, sJoin && `${sJoin} ${aNow.map(({ from: iFrom }) => iFrom).join()}`)
 }
 
+/** How it comes in and goes away is with the rest of what has to do with time. */
+function animate(): void {
+  oDesk.tool = 'film'
+  oDesk.film.view = 'gesture'
+}
+
 // ---- Adding one --------------------------------------------------------------------------------
 
 const SAMPLE = 'Tu texto'
@@ -278,6 +284,7 @@ function setGap(sId: string, fValue: number): void {
     <template v-else>
       <div ref="views" class="strip tabs">
         <button type="button" class="lead" @click="oDesk.write?.()"><Icon name="write" :size="18" />Escribir</button>
+        <button v-if="oSession.whole.value.film" type="button" class="lead" @click="animate"><Icon name="gesture" :size="18" />Animar</button>
         <button v-if="oText.cue" type="button" class="lead" @click="oDesk.cues.open = true"><Icon name="words" :size="18" />Todos</button>
         <div role="tablist"><button v-for="oOne in TEXT_VIEWS" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oDesk.textView" @click="oDesk.textView = oOne.id">{{ oOne.name }}</button></div>
       </div>

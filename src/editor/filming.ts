@@ -2,7 +2,7 @@
 
 import type { Deck } from '../film/deck'
 import { isMeasured, mendOf } from '../film/mend'
-import { addTune, cutNear, holdAt, insertPieces, isPiece, layOver, piecesOf, slotAt, slotsOf, sourceAt, spanOf, swapPiece, turnAhead, turnBack } from '../film/strip'
+import { addTune, cutNear, holdAt, insertPieces, isPiece, layOver, piecesOf, slotAt, slotsOf, sourceAt, spanOf, SURE, swapPiece, turnAhead, turnBack } from '../film/strip'
 import { bringAll, named } from '../project/bring'
 import { keepClip, openClip, takeSound } from '../project/clips'
 import { aspectOf, changeLayer, findLayer, newId, type PhotoLayer } from '../project/model'
@@ -72,7 +72,7 @@ export const holdNow = (oSession: Session, oDeck: Deck): Promise<void> => oSessi
     let oStill = { picture: sPicture, ratio: fRatio }
     if (oClip) {
       const { pictureAt } = await import('../movie/clips')
-      const oBlob = await meanwhile('Capturando el momento…', pictureAt(openClip(oClip), sourceAt(oTake, fTime - fFrom), MOST_STILL, (fStamp) => mendOf(oSlot.piece, fStamp, aspectOf(oSession.whole.value))))
+      const oBlob = await meanwhile('Capturando el momento…', pictureAt(openClip(oClip), sourceAt(oTake, fTime - fFrom) + SURE, MOST_STILL, (fStamp) => mendOf(oSlot.piece, fStamp, aspectOf(oSession.whole.value))))
       const oPhoto = await takePhoto(new File([oBlob], 'momento.jpg', { type: 'image/jpeg' }), newId(), oSession.id, false)
       oPhoto.kept.catch(() => say(`No se ha podido guardar la foto. ${NO_ROOM}`, true))
       oStill = { picture: oPhoto.id, ratio: oPhoto.note.w / oPhoto.note.h }

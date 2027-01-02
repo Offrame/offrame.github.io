@@ -130,7 +130,7 @@ export interface Trimmed {
 }
 
 /** What is open of the piece in hand, if anything. */
-export type FilmView = '' | 'speed' | 'volume' | 'join' | 'frame' | 'steady' | 'better' | 'figure'
+export type FilmView = '' | 'speed' | 'volume' | 'join' | 'frame' | 'steady' | 'better' | 'figure' | 'gesture'
 export interface FilmDesk {
   view: FilmView
   /** The piece whose change with the one before is being chosen. */

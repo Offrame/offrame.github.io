@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /* What can be done to what is under the line: to one of the videos, to something on top of them or to a sound. */
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { actsOf, JOINS } from '../film/joins'
-import { copyPiece, fittingOf, isOver, isPiece, joinAll, lengthOf, piecesOf, removePiece, removeTune, seenAlways, setJoin, setTake, setTune, slotsOf, splitAt, splitTune, tuneLength, widthFor, type Piece } from '../film/strip'
+import { copyPiece, fittingOf, isOver, isPiece, joinAll, lengthOf, piecesOf, removePiece, removeTune, seenAlways, setJoin, setTake, setTune, slotsOf, spanOf, splitAt, splitTune, tuneLength, widthFor, type Piece } from '../film/strip'
+import { cuesIn, spread } from '../film/cues'
+import { GESTURES, LOOPS, USUAL } from '../film/gestures'
 import { lostIn } from '../film/mend'
-import { aspectOf, changeLayer, findLayer, newId, type Join, type JoinId } from '../project/model'
+import { aspectOf, changeLayer, findLayer, newId, type Gesture, type GestureId, type Join, type JoinId, type LoopId } from '../project/model'
 import Icon from '../ui/Icon.vue'
 import type { IconName } from '../ui/icons'
 import { once, say } from '../ui/notice'
@@ -90,14 +92,15 @@ const aActs = computed<Act[]>(() => {
   const aNew: Act[] = [{ name: 'Añadir', icon: 'plus', many: true, files: (aFiles) => void addPieces(oSession, oDeck, aFiles) }, { name: 'Superponer', icon: 'over', many: true, files: (aFiles) => void addOver(oSession, oDeck, aFiles) }]
   const aEnd: Act[] = [{ name: 'Duplicar', icon: 'copy', act: copy }, { name: 'Eliminar', icon: 'bin', act: drop }]
   const oSplit: Act = { name: 'Separar', icon: 'cut', act: split }
+  const oMoves: Act = { name: 'Animar', icon: 'gesture', act: open('gesture') }
   const oVolume: Act = { name: 'Volumen', icon: 'sound', act: open('volume') }
   if (oTune.value) return [oSplit, oVolume, ...aEnd, ...aNew]
   if (!oOne) return aNew
-  if (!oTaken.value) return [oSplit, ...(['text', 'draw', 'sticker'].includes(oOne.kind) ? [{ name: 'Editar', icon: 'write' as IconName, act: () => emit('tool', oOne.kind === 'text' ? 'text' : oOne.kind === 'draw' ? 'draw' : 'stickers') }] : []), { name: 'Todo el vídeo', icon: 'always', act: always, off: !oOne.span }, ...aEnd, ...aNew]
+  if (!oTaken.value) return [oSplit, ...(['text', 'draw', 'sticker'].includes(oOne.kind) ? [{ name: 'Editar', icon: 'write' as IconName, act: () => emit('tool', oOne.kind === 'text' ? 'text' : oOne.kind === 'draw' ? 'draw' : 'stickers') }] : []), ...(oOne.kind === 'adjust' ? [] : [oMoves]), { name: 'Todo el vídeo', icon: 'always', act: always, off: !oOne.span }, ...aEnd, ...aNew]
   const { clip: oClip, ahead: oAhead } = oTaken.value
   return [
     ...(isOver(oOne) ? [] : aNew), oSplit, ...(bSounds.value ? [oVolume] : []), ...(oClip ? [{ name: 'Velocidad', icon: 'speed' as IconName, act: open('speed') }] : []),
-    ...(isPiece(oOne) ? [{ name: 'Capturar', icon: 'camera' as IconName, act: () => void holdNow(oSession, oDeck) }] : []), { name: 'Encuadre', icon: 'frame', act: open('frame') },
+    ...(isOver(oOne) ? [oMoves] : []), ...(isPiece(oOne) ? [{ name: 'Capturar', icon: 'camera' as IconName, act: () => void holdNow(oSession, oDeck) }] : []), { name: 'Encuadre', icon: 'frame', act: open('frame') },
     ...(oClip ? [{ name: 'Seguir', icon: 'follow' as IconName, act: () => void startFollow(oSession, oDesk, oDeck, oOne.id, 'near') }, { name: 'Quitar fondo', icon: 'figure' as IconName, act: () => void startFollow(oSession, oDesk, oDeck, oOne.id, 'alone') }, { name: 'Mejorar', icon: 'better' as IconName, act: () => void better(oOne.id) }, { name: 'Estabilizar', icon: 'shake' as IconName, act: () => void steady(oOne.id) }] : []),
     ...(oClip ? [{ name: oAhead ? 'Del derecho' : 'Al revés', icon: 'rewind' as IconName, act: () => void turnRound(oSession, oDeck, oOne.id) }] : []),
     { name: 'Cambiar', icon: 'swap', files: (aFiles) => void swapFor(oSession, oOne.id, aFiles) }, ...aEnd, ...(isOver(oOne) ? aNew : []),
@@ -111,7 +114,7 @@ function close(): void {
 watch([oLayer, oTune], ([oNow, oSound], [oWas, oHad]) => {
   const { view: sView } = oDesk.film
   if (sView === 'join' || (oNow?.id === oWas?.id && oSound?.id === oHad?.id)) return
-  if ((sView === 'volume' && !bSounds.value) || (['speed', 'steady', 'better', 'figure'].includes(sView) && (!oTaken.value?.clip || sView !== 'speed')) || (sView === 'frame' && !oTaken.value)) close()
+  if ((sView === 'volume' && !bSounds.value) || (['speed', 'steady', 'better', 'figure'].includes(sView) && (!oTaken.value?.clip || sView !== 'speed')) || (sView === 'frame' && !oTaken.value) || (sView === 'gesture' && !oMover.value)) close()
 })
 
 // ---- How fast ----------------------------------------------------------------------------------
@@ -160,6 +163,39 @@ function worsen(): void {
   const oOne = oTaken.value
   if (oOne) oSession.editWhole(changeLayer(whole.value, oOne.id, { recipe: { ...oOne.recipe, fix: 0, sharpen: 0 }, take: { ...oOne.take, calm: undefined } }), 'Sin mejorar')
   close()
+}
+
+// ---- Coming in and going away ------------------------------------------------------------------
+
+type When = 'enter' | 'leave' | 'loop'
+const WHENS: { id: When; name: string }[] = [{ id: 'enter', name: 'Entrada' }, { id: 'leave', name: 'Salida' }, { id: 'loop', name: 'Siempre' }]
+const sWhen = ref<When>('enter')
+/** What is on top of the film. Its pieces have changes from one to the next. */
+const oMover = computed(() => (oLayer.value && !isPiece(oLayer.value) && oLayer.value.kind !== 'adjust' ? oLayer.value : undefined))
+const oGesture = computed(() => (sWhen.value === 'loop' ? undefined : oMover.value?.[sWhen.value]))
+const aKinds = computed<{ id: GestureId | LoopId; name: string }[]>(() => (sWhen.value === 'loop' ? LOOPS : GESTURES))
+const sKind = computed(() => (sWhen.value === 'loop' ? oMover.value?.loop : oGesture.value?.kind))
+function setGesture(oChange: { enter?: Gesture; leave?: Gesture; loop?: LoopId }, sLabel: string, sJoin = ''): void {
+  const { value: oOne } = oMover
+  if (!oOne) return
+  const oNew = changeLayer(whole.value, oOne.id, oChange)
+  // All the subtitles move in the same way
+  oSession.editWhole(cuesIn(oNew).some(({ id: sId }) => sId === oOne.id) ? spread(oNew, oOne.id) : oNew, sLabel, sJoin && `${sJoin} ${oOne.id}`)
+}
+function gesture(sNew?: GestureId | LoopId): void {
+  const sName = WHENS.find(({ id: sId }) => sId === sWhen.value)!.name
+  setGesture(sWhen.value === 'loop' ? { loop: sNew as LoopId | undefined } : { [sWhen.value]: sNew && { kind: sNew, seconds: oGesture.value?.seconds ?? USUAL } }, sNew ? `Animar: ${sName.toLowerCase()}` : `Sin animar: ${sName.toLowerCase()}`)
+  if (sNew) tryGesture()
+}
+/** It is seen from a little before it until a little after. */
+function tryGesture(): void {
+  if (!oMover.value) return
+  const { from: fFrom, to: fTo } = spanOf(whole.value, oMover.value)
+  const fTakes = oGesture.value?.seconds ?? 2
+  const sWas = oMover.value.id
+  oDeck.seek(Math.max(fFrom, sWhen.value === 'leave' ? fTo - fTakes - 0.5 : fFrom))
+  oSession.selected.value = sWas
+  void oDeck.play(sWhen.value === 'leave' ? fTo : Math.min(fTo, fFrom + fTakes + 0.5))
 }
 
 // ---- What has been followed in it --------------------------------------------------------------
@@ -232,7 +268,7 @@ watch(() => oDesk.film.view, (sView) => sView === 'frame' && once('frame', 'Muev
 
     <template v-else>
       <Timeline v-if="!oDesk.wide" slim />
-      <div class="head"><h2>{{ { speed: 'Velocidad', volume: 'Volumen', join: 'Cambio entre piezas', frame: 'Encuadre', steady: 'Estabilizar', better: 'Mejorar', figure: 'Lo que se sigue' }[oDesk.film.view] }}</h2><button v-if="oDesk.film.view === 'figure'" type="button" @click="pointAgain">Elegir otra cosa</button><button v-if="oDesk.film.view === 'steady'" type="button" @click="unsteady">Quitar</button><button v-if="oDesk.film.view === 'better'" type="button" @click="worsen">Quitar</button><button v-if="oDesk.film.view === 'join' && piecesOf(whole).length > 2" type="button" @click="joinEvery">{{ oJoin ? 'En todas' : 'Quitar todos' }}</button><button type="button" class="done" @click="close">Listo</button></div>
+      <div class="head"><h2>{{ { speed: 'Velocidad', volume: 'Volumen', join: 'Cambio entre piezas', frame: 'Encuadre', steady: 'Estabilizar', better: 'Mejorar', figure: 'Lo que se sigue', gesture: 'Animar' }[oDesk.film.view] }}</h2><button v-if="oDesk.film.view === 'figure'" type="button" @click="pointAgain">Elegir otra cosa</button><button v-if="oDesk.film.view === 'steady'" type="button" @click="unsteady">Quitar</button><button v-if="oDesk.film.view === 'better'" type="button" @click="worsen">Quitar</button><button v-if="oDesk.film.view === 'join' && piecesOf(whole).length > 2" type="button" @click="joinEvery">{{ oJoin ? 'En todas' : 'Quitar todos' }}</button><button type="button" class="done" @click="close">Listo</button></div>
 
       <template v-if="oDesk.film.view === 'speed' && oTaken">
         <div class="line"><Ruler label="Velocidad" :value="Math.round(Math.log10(fSpeed) * 100)" @change="setSpeed(10 ** ($event / 100))" @done="oSession.settle()" /><b class="wide">{{ plainNumber(fSpeed) }}×</b></div>
@@ -249,6 +285,15 @@ watch(() => oDesk.film.view, (sView) => sView === 'frame' && once('frame', 'Muev
         <div class="line"><span>Luz y color</span><Ruler label="Luz y color" :value="oTaken.recipe.fix" :min="0" :max="100" @change="setBetter({ fix: $event })" @done="oSession.settle()" /><b>{{ oTaken.recipe.fix }}</b></div>
         <div class="line"><span>Nitidez</span><Ruler label="Nitidez" :value="oTaken.recipe.sharpen" :min="0" :max="100" @change="setBetter({ sharpen: $event })" @done="oSession.settle()" /><b>{{ oTaken.recipe.sharpen }}</b></div>
         <div class="line"><span>Quitar ruido</span><Ruler label="Quitar ruido" :value="oTaken.take.calm ?? 0" :min="0" :max="100" @change="setBetter({ calm: $event })" @done="oSession.settle()" /><b>{{ oTaken.take.calm ?? 0 }}</b></div>
+      </template>
+
+      <template v-else-if="oDesk.film.view === 'gesture' && oMover">
+        <div class="strip tabs" role="tablist"><button v-for="oOne in WHENS" :key="oOne.id" type="button" role="tab" :aria-selected="sWhen === oOne.id" @click="sWhen = oOne.id">{{ oOne.name }}</button></div>
+        <div class="strip chips" role="radiogroup" :aria-label="WHENS.find(({ id }) => id === sWhen)!.name">
+          <button type="button" role="radio" class="chip" :aria-checked="!sKind" @click="gesture()">Ninguna</button>
+          <button v-for="oOne in aKinds" :key="oOne.id" type="button" role="radio" class="chip" :aria-checked="sKind === oOne.id" @click="gesture(oOne.id)">{{ oOne.name }}</button>
+        </div>
+        <div v-if="oGesture" class="line"><span>Dura</span><Ruler label="Décimas de segundo que dura" :value="Math.round(oGesture.seconds * 10)" :min="1" :max="20" :rest="4" @change="setGesture({ [sWhen]: { ...oGesture, seconds: $event / 10 } }, 'Duración', `gesture ${sWhen}`)" @done="oSession.settle(); tryGesture()" /><b>{{ plainNumber(oGesture.seconds) }} s</b></div>
       </template>
 
       <template v-else-if="oDesk.film.view === 'figure' && oFigure">
