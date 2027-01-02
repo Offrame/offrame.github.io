@@ -6,8 +6,8 @@ import { isClipFile, takeClip } from './clips'
 import { newId } from './model'
 import { takePhoto } from './photos'
 
-/** One that cannot be opened does not take the rest away. If none can, it fails. */
-export async function bringAll(aFiles: File[], sOwner: string): Promise<Ready[]> {
+/** With `bWhole`, the videos come in with all of their quality. One that cannot be opened does not take the rest away. If none can, it fails. */
+export async function bringAll(aFiles: File[], sOwner: string, bWhole = false): Promise<Ready[]> {
   const aReady: Ready[] = []
   const oWait = waiting()
   const iClips = aFiles.filter(isClipFile).length
@@ -17,12 +17,12 @@ export async function bringAll(aFiles: File[], sOwner: string): Promise<Ready[]>
     try {
       const bClip = isClipFile(oFile)
       const sWhich = bClip && ++iClip && iClips > 1 ? ` ${iClip} de ${iClips}` : ''
-      const oTaken = bClip ? await takeClip(oFile, sOwner, (fDone) => oWait.tell(`Preparando el vídeo${sWhich}… ${Math.round(fDone * 100)} %`)) : { picture: await takePhoto(oFile, newId(), sOwner, false) }
+      const oTaken = bClip ? await takeClip(oFile, sOwner, (fDone) => oWait.tell(`Preparando el vídeo${sWhich}… ${Math.round(fDone * 100)} %`), bWhole) : { picture: await takePhoto(oFile, newId(), sOwner, false) }
       const { id: sPicture, note: { w, h, lively: bLively }, kept: oKept } = oTaken.picture
       const oClip = 'clip' in oTaken ? oTaken.clip : undefined
       const sWhat = oClip ? 'el vídeo' : 'la foto'
       void Promise.all([oKept, 'kept' in oTaken ? oTaken.kept : undefined]).catch(() => say(`No se ha podido guardar ${sWhat}. ¿Queda sitio en el dispositivo?`, true))
-      aReady.push({ picture: sPicture, ratio: w / h, lively: bLively, clip: oClip, w, h })
+      aReady.push({ picture: sPicture, ratio: w / h, lively: bLively, clip: oClip, w, h, ...('kept' in oTaken && { w: oTaken.w, h: oTaken.h, ratio: oTaken.w / oTaken.h }) })
     } catch (oError) {
       oWhy = oError
       if (aFiles.length > 1) sayError(oError)

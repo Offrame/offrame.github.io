@@ -100,6 +100,7 @@ const ENDINGS: Record<FileType, string> = { psd: 'psd', 'video/mp4': 'mp4', 'ima
 export const fileName = (sName: string, sType: FileType): string => `${sName.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 80) || 'Foto'}.${ENDINGS[sType]}`
 /** What iOS calls every photo says nothing: the day does. */
 export const collageName = (oNow = new Date()): string => `Collage del ${oNow.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`
+export const filmName = (oNow = new Date()): string => `Vídeo del ${oNow.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`
 export function projectName(sFile: string, oNow = new Date()): string {
   const sBare = sFile.replace(/\.[^.]+$/, '').trim()
   if (sBare && !/^(image|foto|photo|img)?[\s_-]*$/i.test(sBare)) return sBare.slice(0, 60)

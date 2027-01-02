@@ -13,9 +13,11 @@ import { isOut, isStill } from '../project/groups'
 import { isMoving, movingIn, type AdjustLayer, type Doc, type DrawLayer, type Fix, type Layer, type PhotoLayer } from '../project/model'
 import type { Session } from '../project/session'
 import type { Stretch } from '../text/spans'
+import type { Deck } from '../film/deck'
+import { isPiece } from '../film/strip'
 import type { Preview } from './preview'
 
-export type ToolId = 'grid' | 'adjust' | 'filters' | 'text' | 'draw' | 'erase' | 'crop' | 'stickers' | 'face' | 'layers'
+export type ToolId = 'film' | 'tunes' | 'page' | 'grid' | 'adjust' | 'filters' | 'text' | 'draw' | 'erase' | 'crop' | 'stickers' | 'face' | 'layers'
 export interface Tool {
   id: ToolId
   name: string
@@ -36,8 +38,10 @@ export const TOOLS: Tool[] = [
   { id: 'layers', name: 'Capas', icon: 'layers' },
 ]
 
+/** What a film has. A frame is not rubbed out nor cropped: its page has a shape, and each piece is placed on it. */
+const FILM_TOOLS: Tool[] = [{ id: 'film', name: 'Montaje', icon: 'film' }, ...TOOLS.filter(({ id: sId }) => ['adjust', 'filters', 'text', 'draw', 'stickers'].includes(sId)), { id: 'tunes', name: 'Sonido', icon: 'sound' }, { id: 'page', name: 'Formato', icon: 'crop' }, ...TOOLS.filter(({ id: sId }) => sId === 'layers')]
 /** A collage has a tool of its own, which comes first, and its page is not cropped: it is shared out. */
-export const toolsOf = (oDoc: Doc): Tool[] => (oDoc.grid ? [{ id: 'grid', name: 'Collage', icon: 'grid' }, ...TOOLS.filter(({ id: sId }) => sId !== 'crop')] : TOOLS)
+export const toolsOf = (oDoc: Doc): Tool[] => (oDoc.film ? FILM_TOOLS : oDoc.grid ? [{ id: 'grid', name: 'Collage', icon: 'grid' }, ...TOOLS.filter(({ id: sId }) => sId !== 'crop')] : TOOLS)
 
 export type GridView = 'layout' | 'cells' | 'borders' | 'back' | 'page' | 'sound'
 const GRID_VIEWS: { id: GridView; name: string }[] = [{ id: 'layout', name: 'Plantillas' }, { id: 'borders', name: 'Bordes' }, { id: 'back', name: 'Fondo' }, { id: 'page', name: 'Formato' }, { id: 'cells', name: 'Huecos' }]
@@ -123,6 +127,15 @@ export interface Trimmed {
   thumb: string
 }
 
+/** What is open of the piece in hand, if anything. */
+export type FilmView = '' | 'speed' | 'volume' | 'join' | 'frame'
+export interface FilmDesk {
+  view: FilmView
+  /** The piece whose change with the one before is being chosen. */
+  join: string
+  /** The sound in hand, when it is not one of the videos. */
+  tune: string
+}
 export type LayerView = 'list' | 'blend' | 'place' | 'mask'
 export interface Desk {
   tool: ToolId
@@ -131,6 +144,7 @@ export interface Desk {
   /** Where each group of adjustments was left. */
   group: number
   dials: Record<string, string>
+  film: FilmDesk
   layerView: LayerView
   textView: TextView
   /** The words in hand. None are all of them. */
@@ -171,9 +185,13 @@ export interface Desk {
 const SESSION: InjectionKey<Session> = Symbol('session')
 const DESK: InjectionKey<Desk> = Symbol('desk')
 const PREVIEW: InjectionKey<ShallowRef<Preview | null>> = Symbol('preview')
+const DECK: InjectionKey<Deck> = Symbol('deck')
+/** What moves the film, for whoever is in one. */
+export const setDeck = (oDeck: Deck): void => provide(DECK, oDeck)
+export const useDeck = (): Deck => inject(DECK)!
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: oSession.doc.value.grid ? 'grid' : 'adjust', gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, unfolded: '', gather: null, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: oSession.whole.value.film ? 'film' : oSession.doc.value.grid ? 'grid' : 'adjust', film: { view: '', join: '', tune: '' }, gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, unfolded: '', gather: null, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -200,7 +218,10 @@ export const photoIn = (oDoc: Doc, oLayer?: Layer): PhotoLayer | undefined => (i
     drawing, only a shape can: to draw on top of something is not to move it. */
 export function canMove(oDesk: Desk, oLayer?: Layer): boolean {
   if (!isFree(oDesk)) return false
-  if (oDesk.tool === 'erase' || oDesk.tool === 'grid') return false
+  if (['erase', 'grid', 'tunes', 'page'].includes(oDesk.tool)) return false
+  // What the whole film stands on is not moved by chance: it has to be asked for
+  if (isPiece(oLayer)) return (oDesk.tool === 'film' && oDesk.film.view === 'frame') || (oDesk.tool === 'layers' && oDesk.layerView !== 'mask') || (oDesk.wide && oDesk.tool !== 'draw' && oDesk.layerView === 'place')
+  if (oDesk.tool === 'film') return true
   if (oDesk.tool === 'draw') return oDesk.ink.view === 'shape' && !!shapeOf(oLayer)
   if (oDesk.tool === 'stickers' && oLayer?.kind === 'sticker') return true
   return hasText(oDesk, oLayer) ? oDesk.textView !== 'behind' : hasLayers(oDesk) && oDesk.layerView !== 'mask'

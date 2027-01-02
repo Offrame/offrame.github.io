@@ -7,6 +7,8 @@ import { exportPsd, psdSize } from '../engine/export-psd'
 import { Renderer } from '../engine/renderer'
 import { handOver } from '../lib/handover'
 import { dressJpeg, momentOf, only, type FactId, type Facts } from '../project/facts'
+import { filmSeconds } from '../film/strip'
+import { voicesOf } from '../film/voices'
 import { movieSize } from '../movie/pace'
 import { heardIn, isWide, movingIn, secondsOf } from '../project/model'
 import { fileName, notesOf, type FileType } from '../project/photos'
@@ -33,15 +35,22 @@ const FACTS: { id: FactId; name: string }[] = [{ id: 'place', name: 'Lugar donde
 
 // ---- The collage in movement -------------------------------------------------------------------
 
-const bMoves = movingIn(oSession.doc.value).length > 0
+/** What comes out is all of it, and not only the instant of a film that is being looked at. */
+const oWhole = oSession.whole.value
+const bFilm = !!oWhole.film
+const bMoves = bFilm || movingIn(oWhole).length > 0
 /** In movement or still: what has videos is for seeing them. */
 const bMovie = ref(bMoves)
 const MOVIES = [{ name: '4K', short: 2160 }, { name: '1080p', short: 1080 }, { name: '720p', short: 720 }]
-const aMovies = MOVIES.map(({ name: sName, short: iShort }) => ({ name: sName, ...movieSize(oSession.doc.value, iShort) }))
-const oMovie = reactive({ size: 1, quality: 1, making: false })
+const aMovies = MOVIES.map(({ name: sName, short: iShort }) => ({ name: sName, ...movieSize(oWhole, iShort) }))
+/** Some of its videos were recorded with more than thirty pictures a second. */
+const bSmooth = bFilm && oWhole.layers.some((oLayer) => oLayer.kind === 'photo' && (oLayer.clip?.rate ?? 0) * (oLayer.take?.speed ?? 1) > 45)
+const oMovie = reactive({ size: 1, quality: 1, rate: 30, making: false })
+const fLong = bFilm ? filmSeconds(oWhole) : secondsOf(oWhole)
 const sSound = computed(() => {
-  const { sound: oSound } = oSession.doc.value
-  const oHeard = heardIn(oSession.doc.value)
+  if (bFilm) return voicesOf(oWhole).length ? 'con sonido' : 'sin sonido'
+  const { sound: oSound } = oWhole
+  const oHeard = heardIn(oWhole)
   return oSound?.kind === 'file' ? `con el sonido de ${oSound.name}` : oHeard ? `con el sonido de ${oHeard.name}` : 'sin sonido'
 })
 /** It takes a while and uses the whole phone: it is made when it is asked for, and not while choosing. */
@@ -55,7 +64,7 @@ async function makeVideo(): Promise<void> {
   oMovie.making = true
   try {
     const { makeMovie } = await import('../movie/make')
-    const { blob: oBlob, mute: sMute } = await makeMovie(oSession.doc.value, aMovies[oMovie.size], oMovie.quality, (fShare) => iMine === iRound && (fDone.value = fShare), oStop.signal)
+    const { blob: oBlob, mute: sMute } = await makeMovie(oWhole, aMovies[oMovie.size], oMovie.quality, (fShare) => iMine === iRound && (fDone.value = fShare), oStop.signal, oMovie.rate)
     if (iMine !== iRound) return
     fDone.value = 1
     sNote.value = sMute ?? ''
@@ -76,6 +85,8 @@ function stopVideo(): void {
 
 // How it was done last time. It says nothing about any photo
 const SHELF = 'offrame.export'
+/** Of a film, the photo of an instant has no layers, and with what every place takes it is enough. */
+const aFormats = FORMATS.filter(({ type: sType }) => !bFilm || sType === 'image/jpeg' || sType === 'image/png')
 const oChoice = reactive({ type: 'image/jpeg' as Format, quality: 1, keep: [] as FactId[], ...remembered() })
 function remembered(): object {
   try {
@@ -119,6 +130,21 @@ async function makePsd(iMine: number): Promise<void> {
   }
 }
 
+/** The instant of the film that is being looked at. */
+async function stillOf({ w, h }: { w: number; h: number }, oSignal: AbortSignal): Promise<OffscreenCanvas> {
+  const { FilmScene } = await import('../film/film-scene')
+  const oScene = await FilmScene.open(oWhole, { w, h }, undefined, oSignal)
+  try {
+    const oSheet = new OffscreenCanvas(w, h)
+    for await (const show of oScene.run(() => [oSession.time.value])) {
+      show()
+      oSheet.getContext('2d')!.drawImage(oScene.canvas, 0, 0)
+    }
+    return oSheet
+  } finally {
+    oScene.close()
+  }
+}
 let oPage: OffscreenCanvas | null = null
 let bPaper = false
 let oStop = new AbortController()
@@ -138,14 +164,14 @@ async function make(bAgain: boolean): Promise<void> {
       oPage = null
       fDone.value = 0
       const oSize = aSizes.value[iSize.value]
-      const oRenderer = new Renderer(undefined, isWide(oSession.doc.value))
+      const oRenderer = bFilm ? null : new Renderer(undefined, isWide(oSession.doc.value))
       try {
-        const oMade = await composePhoto(oRenderer, sourcesOf(oSession.doc.value), { w: oSize.w, h: oSize.h }, undefined, (fShare) => iMine === iRound && (fDone.value = fShare * 0.9), oStop.signal)
+        const oMade = oRenderer ? await composePhoto(oRenderer, sourcesOf(oSession.doc.value), { w: oSize.w, h: oSize.h }, undefined, (fShare) => iMine === iRound && (fDone.value = fShare * 0.9), oStop.signal) : await stillOf(oSize, oStop.signal)
         if (iMine !== iRound) return release(oMade)
         oPage = oMade
         bPaper = false
       } finally {
-        oRenderer.dispose()
+        oRenderer?.dispose()
       }
     }
     if (bWhite && !bPaper) {
@@ -172,9 +198,9 @@ onMounted(async () => {
   const oProbe = new OffscreenCanvas(1, 1)
   oProbe.getContext('2d')
   bWebp.value = (await oProbe.convertToBlob({ type: 'image/webp' })).type === 'image/webp'
-  if (!bWebp.value && oChoice.type === 'image/webp') oChoice.type = 'image/jpeg'
+  if (!aFormats.some(({ type: sType }) => sType === oChoice.type) || (!bWebp.value && oChoice.type === 'image/webp')) oChoice.type = 'image/jpeg'
   // A collage was not taken anywhere, nor with any phone: its photos were
-  const oFirst = oSession.doc.value.grid ? undefined : oSession.doc.value.layers.find((oLayer) => oLayer.kind === 'photo')
+  const oFirst = oSession.doc.value.grid || bFilm ? undefined : oSession.doc.value.layers.find((oLayer) => oLayer.kind === 'photo')
   if (oFirst?.kind === 'photo') oFacts.value = (await notesOf(oFirst.picture).catch(() => null))?.facts ?? {}
   watch([() => oChoice.type, () => oChoice.quality, () => oChoice.keep], () => {
     localStorage.setItem(SHELF, JSON.stringify(oChoice))
@@ -182,7 +208,7 @@ onMounted(async () => {
   })
   watch(iSize, () => void make(true))
   // What was made with other choices is no longer what is asked for
-  watch([() => oMovie.size, () => oMovie.quality], () => {
+  watch([() => oMovie.size, () => oMovie.quality, () => oMovie.rate], () => {
     stopVideo()
     oReady.value = null
     sFailed.value = sNote.value = ''
@@ -245,12 +271,12 @@ async function save(): Promise<void> {
 
 <template>
   <Dialog title="Exportar" :busy="oMovie.making" @close="emit('close')">
-    <div role="radiogroup" aria-label="Formato" :class="bMoves ? 'five' : 'four'">
+    <div role="radiogroup" aria-label="Formato" :class="bFilm ? 'three' : bMoves ? 'five' : 'four'">
       <button v-if="bMoves" type="button" role="radio" :aria-checked="bMovie" @click="bMovie = true">MP4</button>
-      <button v-for="oOne in FORMATS" :key="oOne.type" type="button" role="radio" :aria-checked="!bMovie && oOne.type === oChoice.type" :disabled="oOne.type === 'image/webp' && !bWebp" @click="pickFormat(oOne.type)">{{ oOne.name }}</button>
+      <button v-for="oOne in aFormats" :key="oOne.type" type="button" role="radio" :aria-checked="!bMovie && oOne.type === oChoice.type" :disabled="oOne.type === 'image/webp' && !bWebp" @click="pickFormat(oOne.type)">{{ oOne.name }}</button>
     </div>
     <template v-if="bMovie">
-      <p class="hint">Dura {{ clock(secondsOf(oSession.doc.value)) }}, {{ sSound }}.</p>
+      <p class="hint">Dura {{ clock(fLong) }}, {{ sSound }}.</p>
 
       <h3>Tamaño</h3>
       <div role="radiogroup" aria-label="Tamaño" class="three">
@@ -261,6 +287,10 @@ async function save(): Promise<void> {
       <div role="radiogroup" aria-label="Calidad" class="four">
         <button v-for="(oOne, iOne) in QUALITIES" :key="oOne.name" type="button" role="radio" :aria-checked="iOne === oMovie.quality" @click="oMovie.quality = iOne">{{ oOne.name }}</button>
       </div>
+      <template v-if="bSmooth">
+        <h3>Imágenes por segundo</h3>
+        <div role="radiogroup" aria-label="Imágenes por segundo" class="three"><button v-for="iOne in [30, 60]" :key="iOne" type="button" role="radio" :aria-checked="oMovie.rate === iOne" @click="oMovie.rate = iOne">{{ iOne }}</button></div>
+      </template>
       <p class="fixed">{{ sNote || (oMovie.making ? 'No cierres Offrame ni cambies de app mientras se crea.' : 'No lleva ningún dato de dónde ni con qué se grabó.') }}</p>
 
       <p v-if="sFailed" class="failed" role="alert">{{ sFailed }}</p>
@@ -269,7 +299,7 @@ async function save(): Promise<void> {
       </button>
     </template>
     <template v-else>
-    <p class="hint">{{ bMoves ? 'Sale el primer instante de cada vídeo.' : sFormat.hint }} {{ bWebp ? '' : 'Este navegador no crea WebP.' }}</p>
+    <p class="hint">{{ bFilm ? 'Una foto del momento que estás viendo.' : bMoves ? 'Sale el primer instante de cada vídeo.' : sFormat.hint }} {{ bWebp || bFilm ? '' : 'Este navegador no crea WebP.' }}</p>
 
     <h3>Tamaño</h3>
     <div role="radiogroup" aria-label="Tamaño" class="three">
@@ -296,7 +326,7 @@ async function save(): Promise<void> {
       <span aria-hidden="true" class="fill" :style="{ transform: `scaleX(${oReady ? 1 : fDone})` }" /><span>{{ oReady ? `Guardar ${sFormat.name}` : 'Preparando la foto' }}</span>
     </button>
     </template>
-    <button type="button" class="keep" :disabled="bKeeping" @click="keepDesign">{{ bKeeping ? 'Guardando…' : 'Guardar como plantilla' }}</button>
+    <button v-if="!bFilm" type="button" class="keep" :disabled="bKeeping" @click="keepDesign">{{ bKeeping ? 'Guardando…' : 'Guardar como plantilla' }}</button>
   </Dialog>
 </template>
 

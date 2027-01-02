@@ -33,8 +33,16 @@ function softened(oPhoto: CanvasImageSource & { width: number; height: number },
   while (Math.max(oNow.width, oNow.height) < SIDE) resized(oNow.width * 2, oNow.height * 2)
   return oNow
 }
+/** What is behind a piece of a film is the piece itself, which changes all the time: here, only what is there until it comes. */
+function dark(): HTMLCanvasElement {
+  const oSheet = sheet(1, 1)
+  const oPen = oSheet.getContext('2d')!
+  oPen.fillRect(0, 0, 1, 1)
+  return oSheet
+}
 export function paintBack(oBack: Back, fAspect: number, bWide: boolean, oPhoto?: CanvasImageSource & { width: number; height: number }): Sheet {
   if (oBack.kind === 'soft') return oPhoto ? softened(oPhoto, fAspect, oBack.blur, bWide) : sheet(1, 1)
+  if (oBack.kind === 'self') return dark()
   const bPlain = oBack.kind === 'colour'
   const oSheet = bPlain ? sheet(4, 4) : sheet(fAspect >= 1 ? SIDE : SIDE * fAspect, fAspect >= 1 ? SIDE / fAspect : SIDE)
   const oPen = penOf(oSheet, bWide)

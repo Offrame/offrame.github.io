@@ -17,13 +17,10 @@ import { isClipFile } from '../project/clips'
 import { isPhotoFile, MEDIA_TYPES, PHOTO_TYPES } from '../ui/picking'
 
 const { opening } = defineProps<{ opening: boolean }>()
-const emit = defineEmits<{ photo: [File]; collage: [File[]]; open: [string]; go: ['projects' | 'templates' | 'privacy'] }>()
+const emit = defineEmits<{ photo: [File]; collage: [File[]]; film: [File[]]; open: [string]; go: ['projects' | 'templates' | 'privacy'] }>()
 
-const LATER = {
-  video: 'Vídeo: cortes, texto animado y música sacada de otros vídeos tuyos. Llega cuando foto y collage estén terminados.',
-  smart: 'Herramientas con IA: recortar con un toque y retoque facial, dentro del móvil y sin conexión.',
-}
-const sHint = ref<keyof typeof LATER | ''>('')
+const LATER = 'Subtítulos, recortar con un toque y seguir a alguien, dentro del móvil y sin conexión. Se están probando en Privacidad y ajustes.'
+const bHint = ref(false)
 const aProjects = shallowRef<Card[]>([])
 const aTemplates = shallowRef<Card[]>([])
 const bLate = ref(false)
@@ -38,21 +35,24 @@ function choose(oEvent: Event): void {
   if (oFile) emit('photo', oFile)
   oInput.value = ''
 }
-/** One that is being made, to say so in its own place. */
-const bCollage = ref(false)
-function collect(aFiles: File[]): void {
-  bCollage.value = true
-  emit('collage', aFiles)
+/** What is being made, to say so in its own place. */
+const sMaking = ref<'photo' | 'collage' | 'film'>('photo')
+function collect(sWhat: 'collage' | 'film', aFiles: File[]): void {
+  sMaking.value = sWhat
+  if (sWhat === 'film') emit('film', aFiles)
+  else emit('collage', aFiles)
 }
-function chooseMany(oEvent: Event): void {
+function chooseMany(sWhat: 'collage' | 'film', oEvent: Event): void {
   const oInput = oEvent.target as HTMLInputElement
   const aFiles = [...(oInput.files ?? [])]
-  if (aFiles.length) collect(aFiles)
+  if (aFiles.length) collect(sWhat, aFiles)
   oInput.value = ''
 }
 function drop(oEvent: DragEvent): void {
   const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter((oFile) => isPhotoFile(oFile) || isClipFile(oFile))
-  if (aFiles.length > 1 || aFiles.some(isClipFile)) collect(aFiles)
+  // One video on its own is for editing it, and several things at once, for seeing them together
+  if (aFiles.length === 1 && isClipFile(aFiles[0])) collect('film', aFiles)
+  else if (aFiles.length > 1) collect('collage', aFiles)
   else if (aFiles.length) emit('photo', aFiles[0])
 }
 </script>
@@ -73,20 +73,26 @@ function drop(oEvent: DragEvent): void {
     </section>
 
     <div class="wide">
-      <label class="photo" :class="{ busy: opening && !bCollage }">
-        <input class="only-read" type="file" :accept="PHOTO_TYPES" aria-label="Foto: abrir una foto" :disabled="opening" @click="bCollage = false" @change="choose" />
+      <label class="photo" :class="{ busy: opening && sMaking === 'photo' }">
+        <input class="only-read" type="file" :accept="PHOTO_TYPES" aria-label="Foto: abrir una foto" :disabled="opening" @click="sMaking = 'photo'" @change="choose" />
         <span class="pile" aria-hidden="true">
           <img :src="peak" alt="" /><img :src="front" alt="" /><span><img :src="moon" alt="" /></span><span class="word">Cumbre</span>
         </span>
-        <span class="say"><b>Foto</b><span>{{ opening && !bCollage ? 'Abriendo la foto…' : 'Ajustes, filtros, texto, dibujo, borrador, stickers y capas' }}</span></span>
+        <span class="say"><b>Foto</b><span>{{ opening && sMaking === 'photo' ? 'Abriendo la foto…' : 'Ajustes, filtros, texto, dibujo, borrador, stickers y capas' }}</span></span>
       </label>
 
       <label class="collage">
-        <input class="only-read" type="file" :accept="MEDIA_TYPES" multiple aria-label="Collage: elegir fotos y vídeos" :disabled="opening" @change="chooseMany" />
-        <span class="say"><b>Collage</b><span>{{ opening && bCollage ? 'Abriendo lo que has elegido…' : 'De 1 a 12 fotos o vídeos. Elígelos todos a la vez' }}</span></span>
+        <input class="only-read" type="file" :accept="MEDIA_TYPES" multiple aria-label="Collage: elegir fotos y vídeos" :disabled="opening" @change="chooseMany('collage', $event)" />
+        <span class="say"><b>Collage</b><span>{{ opening && sMaking === 'collage' ? 'Abriendo lo que has elegido…' : 'De 1 a 12 fotos o vídeos en una página' }}</span></span>
         <span class="frames" aria-hidden="true">
           <img :src="mist" alt="" /><img :src="alba" alt="" /><img :src="night" alt="" /><img :src="snow" alt="" />
         </span>
+      </label>
+
+      <label class="collage film">
+        <input class="only-read" type="file" :accept="MEDIA_TYPES" multiple aria-label="Vídeo: elegir vídeos y fotos" :disabled="opening" @change="chooseMany('film', $event)" />
+        <span class="say"><b>Vídeo</b><span>{{ opening && sMaking === 'film' ? 'Abriendo lo que has elegido…' : 'Corta, une y pon sonido, texto y filtros' }}</span></span>
+        <span class="reel" aria-hidden="true"><img :src="peak" alt="" /><img :src="snow" alt="" /><img :src="alba" alt="" /><i /></span>
       </label>
 
       <div class="pair">
@@ -101,13 +107,9 @@ function drop(oEvent: DragEvent): void {
       </div>
     </div>
 
-    <section class="later">
-      <h2>Más adelante</h2>
-      <div class="pair">
-        <button type="button" class="shut" :aria-pressed="sHint === 'video'" @click="sHint = 'video'"><Icon name="locked" :size="18" :weight="2.2" /><span>Vídeo</span></button>
-        <button type="button" class="shut" :aria-pressed="sHint === 'smart'" @click="sHint = 'smart'"><Icon name="locked" :size="18" :weight="2.2" /><span>Herramientas con IA</span></button>
-      </div>
-      <p aria-live="polite">{{ sHint ? LATER[sHint] : 'Toca cualquiera de las que tienen candado para ver qué será.' }}</p>
+    <section class="later" aria-label="Más adelante">
+      <button type="button" class="shut" :aria-expanded="bHint" @click="bHint = !bHint"><Icon name="locked" :size="18" :weight="2.2" /><span>Herramientas con IA</span></button>
+      <p v-if="bHint">{{ LATER }}</p>
     </section>
 
     <footer>Tus fotos y vídeos se quedan en tu dispositivo. Lo que hagas con ellas es cosa tuya. <button type="button" @click="emit('go', 'privacy')">Leer condiciones</button></footer>
@@ -129,12 +131,12 @@ h1 { font-size: 1.375rem; font-weight: 700; font-stretch: 112%; letter-spacing: 
 .yes { background: var(--accent); color: var(--accent-ink); }
 .wide { display: grid; gap: 12px; }
 
-.photo { position: relative; display: block; height: 290px; border-radius: var(--r-panel); background: #1c1c1c; color: #fff; overflow: hidden; cursor: pointer; }
+.photo { position: relative; display: block; height: 262px; border-radius: var(--r-panel); background: #1c1c1c; color: #fff; overflow: hidden; cursor: pointer; }
 .photo:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
 .photo .say { position: absolute; left: 18px; bottom: 16px; display: grid; gap: 8px; }
 .photo b { font-size: 2.5rem; font-weight: 750; font-stretch: 115%; letter-spacing: -0.03em; line-height: 1; }
 .photo .say span { width: 128px; font-size: var(--t-small); line-height: 1.3; color: #d6d6d6; }
-.pile { position: absolute; left: 47%; top: 74px; width: 156px; height: 208px; transform-style: preserve-3d; transform: rotateX(56deg) rotateZ(-36deg); }
+.pile { position: absolute; left: 47%; top: 60px; width: 156px; height: 208px; transform-style: preserve-3d; transform: rotateX(56deg) rotateZ(-36deg); }
 .pile > * { position: absolute; inset: 0; width: 156px; height: 208px; transition: transform var(--slow) var(--ease); }
 .pile > :nth-child(1) { transform: translateZ(-46px); }
 .pile > :nth-child(2) { transform: translateZ(14px); outline: 1px solid rgb(255 255 255 / 0.4); }
@@ -145,12 +147,19 @@ h1 { font-size: 1.375rem; font-weight: 700; font-stretch: 112%; letter-spacing: 
 /* Opening a photo brings the layers together */
 .busy .pile > * { transform: translateZ(0); }
 
-.collage { position: relative; display: flex; height: 148px; border-radius: var(--r-panel); background: var(--paper); overflow: hidden; text-align: left; cursor: pointer; }
+.collage { position: relative; display: flex; height: 132px; border-radius: var(--r-panel); background: var(--paper); overflow: hidden; text-align: left; cursor: pointer; }
 .collage:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
 .collage .say { flex: 1; align-self: flex-end; display: grid; gap: 8px; padding: 0 12px 16px 18px; }
 .collage b { font-size: 1.75rem; font-weight: 750; font-stretch: 112%; letter-spacing: -0.02em; line-height: 1; }
 .collage .say span { font-size: var(--t-small); line-height: 1.3; color: var(--ink-soft); }
-.frames { display: grid; grid-template: 48px 31px minmax(0, 1fr) / 118px 75px; gap: 5px; flex: none; width: 214px; height: 148px; padding: 8px; }
+.frames { display: grid; grid-template: 42px 27px minmax(0, 1fr) / 118px 75px; gap: 5px; flex: none; width: 214px; height: 132px; padding: 8px; }
+.film { align-items: center; }
+.reel { position: relative; display: flex; gap: 2px; flex: none; width: 206px; height: 74px; margin-right: 8px; overflow: hidden; border-radius: var(--r-control); }
+.reel img { flex: none; height: 100%; object-fit: cover; }
+.reel img:nth-child(1) { width: 74px; }
+.reel img:nth-child(2) { width: 84px; }
+.reel img:nth-child(3) { width: 60px; }
+.reel i { position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); }
 .frames img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
 .frames img:nth-child(1) { grid-area: 1 / 1 / 3 / 2; }
 .frames img:nth-child(2) { grid-area: 1 / 2; }
@@ -161,12 +170,9 @@ h1 { font-size: 1.375rem; font-weight: 700; font-stretch: 112%; letter-spacing: 
 .pair button { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 8px 16px; border-radius: var(--r-panel); background: var(--paper); font-weight: 650; line-height: 1.2; text-align: left; }
 .pair img { flex: none; width: 40px; height: 48px; margin-left: -6px; object-fit: cover; }
 small { display: block; margin-top: 2px; font-size: 0.8125rem; font-weight: 400; color: var(--ink-soft); }
-.pair .shut { background: var(--well); }
-.shut[aria-pressed='true'] { background: #bdbdbd; }
-.later { display: grid; gap: 8px; margin-top: 4px; }
-.later h2 { font-size: 0.9375rem; font-weight: 650; }
-.later .pair button { min-height: 56px; font-size: 0.9375rem; }
-.later p { min-height: 3.9em; font-size: var(--t-small); color: #3d3d3d; }
+.later { display: grid; gap: 8px; }
+.shut { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; border-radius: var(--r-panel); background: var(--well); font-size: 0.9375rem; font-weight: 650; text-align: left; }
+.later p { font-size: var(--t-small); color: #3d3d3d; }
 footer { margin-top: auto; font-size: 0.8125rem; color: var(--ink-soft); }
 footer button { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 @media (hover: hover) {
@@ -177,11 +183,13 @@ footer button { color: var(--ink); text-decoration: underline; text-underline-of
 @media (min-width: 1000px) {
   main { max-width: 1080px; padding-top: 24px; }
   .wide { grid-template-columns: 1.25fr 1fr; grid-template-rows: 1fr auto; }
-  .photo { grid-row: 1 / 3; height: 440px; }
+  .wide { grid-template-rows: 1fr 1fr auto; }
+  .photo { grid-row: 1 / 4; height: 470px; }
   .pile { left: 50%; top: 110px; zoom: 1.3; }
   .photo b { font-size: 3.5rem; }
   .collage { height: auto; }
-  .frames { align-self: center; zoom: 1.35; }
+  .frames { align-self: center; zoom: 1.2; }
+  .reel { zoom: 1.2; }
   .later { max-width: 620px; }
 }
 </style>

@@ -72,6 +72,39 @@ interface LayerBase {
   mask?: Mask
   /** The group that it is in. All of those of a group are together in the pile. */
   group?: string
+  /** In a film, when it is seen. Without it, from beginning to end or, if it is one of its pieces, when its turn comes. */
+  span?: Span
+  /** In a film, how it is at some instants. Between one and the next it goes little by little. */
+  poses?: Pose[]
+}
+/** From one instant of the film to another, in seconds. */
+export interface Span {
+  from: number
+  to: number
+}
+/** Seconds are counted from when the layer begins to be seen. */
+export interface Pose {
+  at: number
+  place?: Place
+  opacity: number
+}
+export type JoinId = 'fade' | 'black' | 'white' | 'left' | 'right' | 'up' | 'down' | 'cover' | 'wipe' | 'circle' | 'zoom' | 'spin' | 'blur' | 'mosaic'
+/** How a piece of a film takes the place of the one before, and for how long the two of them are seen. */
+export interface Join {
+  kind: JoinId
+  seconds: number
+}
+/** What is used of a video, in seconds of the video, and how. Of a photo, `to` is for how long it is seen. */
+export interface Take {
+  from: number
+  to: number
+  /** How many seconds of the video go by in one. */
+  speed: number
+  /** From 0 to 200. */
+  volume: number
+  fadeIn?: number
+  fadeOut?: number
+  join?: Join
 }
 /** Layers that are hidden, held still and faded at once. */
 export interface Group {
@@ -99,6 +132,10 @@ export interface PhotoLayer extends LayerBase {
   cell?: string
   /** It moves: its picture is only the first instant of a video. */
   clip?: Clip
+  /** In a film, the part of it that is used. Without a span of its own, it is one of the pieces that go one after another. */
+  take?: Take
+  /** The same video as it was recorded, when what is seen is it going backwards, and the second of it at which the other one begins. */
+  ahead?: { clip: Clip; to: number }
 }
 /** A video or a sound, kept in pieces so that it never has to be whole in memory. */
 export interface Clip {
@@ -108,9 +145,34 @@ export interface Clip {
   type: string
   seconds: number
   sound: boolean
+  /** Pictures a second. */
+  rate?: number
 }
 /** What is heard: nothing, one of the videos, or the sound of another one that is not seen. */
 export type Sound = { kind: 'none' } | { kind: 'layer'; layer: string } | { kind: 'file'; name: string; clip: Clip }
+/** A sound of a film that is of none of its videos. */
+export interface Tune {
+  id: string
+  name: string
+  clip: Clip
+  /** At which second of the film it begins. */
+  at: number
+  /** What is used of it. */
+  from: number
+  to: number
+  /** From 0 to 200. */
+  volume: number
+  fadeIn: number
+  fadeOut: number
+}
+/** What a project has when its layers go by in time. Its pieces are the layers at the bottom, in the order in which they are seen. */
+export interface Film {
+  /** Of the sound of all the videos at once, from 0 to 200. */
+  volume: number
+  tunes: Tune[]
+  /** The change from one piece to another that is going on. Only in what is seen at an instant. */
+  now?: { was: string; is: string; kind: JoinId; share: number }
+}
 export interface AdjustLayer extends LayerBase {
   kind: 'adjust'
   /** It does not change the light of what is under it: it covers it, so that it cannot be made out. */
@@ -158,8 +220,8 @@ export const takesLight = (oLayer?: Layer): boolean => oLayer?.kind === 'photo' 
 /** The mask of a photo goes with it. Any other stays on the page: what is in front of a text does not move when the text does. */
 export const masksPage = (oLayer: Layer): boolean => oLayer.kind !== 'photo'
 
-/** A background: a colour, one that turns into another, or a photo of the project out of focus. */
-export type Back = Extract<Fill, { kind: 'colour' | 'blend' }> | { kind: 'soft'; picture: string; blur: number }
+/** A background: a colour, one that turns into another, a photo of the project out of focus or, in a film, each piece behind itself. */
+export type Back = Extract<Fill, { kind: 'colour' | 'blend' }> | { kind: 'soft'; picture: string; blur: number } | { kind: 'self'; blur: number }
 export interface Doc {
   w: number
   h: number
@@ -174,6 +236,8 @@ export interface Doc {
   groups?: Group[]
   /** Without it, the first video that has any. */
   sound?: Sound
+  /** It is a film: its layers go by in time. */
+  film?: Film
 }
 
 export const KIND_TEXT: Record<Layer['kind'], string> = { photo: 'Foto', text: 'Texto', draw: 'Dibujo', sticker: 'Sticker', adjust: 'Ajuste' }
@@ -295,19 +359,20 @@ export function freeName(oDoc: Doc, sBase: string): string {
 }
 /** The photo that fills the letters of a text, for each of its looks. */
 const fillsOf = ({ style: oStyle, spans: aSpans }: TextBody): string[] => [oStyle.fill, ...aSpans.flatMap(({ own: oOwn }) => oOwn.fill ?? [])].flatMap((oFill) => (oFill.kind === 'picture' ? [oFill.picture] : []))
-export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture), ...(oLayer.clip?.parts ?? [])] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
+export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture), ...(oLayer.clip?.parts ?? []), ...(oLayer.ahead?.clip.parts ?? [])] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
 /** What a photo looks like: the same one with something put right in it is another. */
 export const faceOf = ({ picture: sPicture, fixes: aFixes = [] }: PhotoLayer): string => [sPicture, ...aFixes.map((oFix) => oFix.picture)].join('+')
-export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => [...oDoc.layers.flatMap(picturesIn), ...(oDoc.back?.kind === 'soft' ? [oDoc.back.picture] : []), ...(oDoc.sound?.kind === 'file' ? oDoc.sound.clip.parts : [])]))
+export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => [...oDoc.layers.flatMap(picturesIn), ...(oDoc.back?.kind === 'soft' ? [oDoc.back.picture] : []), ...(oDoc.sound?.kind === 'file' ? oDoc.sound.clip.parts : []), ...(oDoc.film?.tunes.flatMap(({ clip: oClip }) => oClip.parts) ?? [])]))
 /** The same for what the project has apart from its layers. */
-export const renameShared = <T extends Pick<Doc, 'back' | 'sound'>>(oDoc: T, rename: (sPicture: string) => string): T => ({
+export const renameShared = <T extends Pick<Doc, 'back' | 'sound' | 'film'>>(oDoc: T, rename: (sPicture: string) => string): T => ({
   ...oDoc,
   ...(oDoc.back?.kind === 'soft' && { back: { ...oDoc.back, picture: rename(oDoc.back.picture) } }),
   ...(oDoc.sound?.kind === 'file' && { sound: { ...oDoc.sound, clip: { ...oDoc.sound.clip, parts: oDoc.sound.clip.parts.map(rename) } } }),
+  ...(oDoc.film && { film: { ...oDoc.film, tunes: oDoc.film.tunes.map((oTune) => ({ ...oTune, clip: { ...oTune.clip, parts: oTune.clip.parts.map(rename) } })) } }),
 })
 /** The same layer with other names for its pictures. */
 export function renamePictures(oLayer: Layer, rename: (sPicture: string) => string): Layer {
-  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.clip && { clip: { ...oLayer.clip, parts: oLayer.clip.parts.map(rename) } }), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
+  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.clip && { clip: { ...oLayer.clip, parts: oLayer.clip.parts.map(rename) } }), ...(oLayer.ahead && { ahead: { ...oLayer.ahead, clip: { ...oLayer.ahead.clip, parts: oLayer.ahead.clip.parts.map(rename) } } }), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
   if (oLayer.kind === 'sticker') return { ...oLayer, picture: rename(oLayer.picture), cut: rename(oLayer.cut) }
   if (oLayer.kind !== 'text') return oLayer
   const renamed = (oFill: Fill): Fill => (oFill.kind === 'picture' ? { ...oFill, picture: rename(oFill.picture) } : oFill)

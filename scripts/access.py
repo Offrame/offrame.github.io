@@ -21,7 +21,7 @@ with sync_playwright() as p:
     oBrowser = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
     aWrong, mHeights = [], {}
 
-    def tour(oSize, bCollage):
+    def tour(oSize, sWhat):
         oContext = oBrowser.new_context(viewport=oSize, has_touch=True, bypass_csp=True, locale='es-ES')
         oContext.set_default_timeout(60_000)
         oPage = oContext.new_page()
@@ -33,9 +33,20 @@ with sync_playwright() as p:
         oPage.goto(PAGE)
         oPage.evaluate(CHECKER)
         check('Menu')
-        sInput = 'Collage: elegir fotos y vídeos' if bCollage else 'Foto: abrir una foto'
-        oPage.get_by_label(sInput).set_input_files([PHOTO, ROOT / 'scripts/media/gris.mp4'] if bCollage else PHOTO)
+        sInput = {'photo': 'Foto: abrir una foto', 'collage': 'Collage: elegir fotos y vídeos', 'film': 'Vídeo: elegir vídeos y fotos'}[sWhat]
+        oPage.get_by_label(sInput).set_input_files(PHOTO if sWhat == 'photo' else [PHOTO, ROOT / 'scripts/media/gris.mp4'])
         oPage.wait_for_selector('.stage canvas[role=img]')
+        if sWhat == 'film':
+            # A photo of three seconds, and then the video
+            oPage.get_by_label('Momento del vídeo').first.fill('3')
+            oPage.wait_for_timeout(400)
+            oPage.get_by_role('button', name='Cambio entre las dos piezas').click()
+            check('Cambio')
+            oPage.get_by_role('button', name='Listo').click()
+            for sAct in ('Volumen', 'Velocidad', 'Encuadre'):
+                oPage.locator('.acts').get_by_role('button', name=sAct, exact=True).click()
+                check(sAct)
+                oPage.get_by_role('button', name='Listo').click()
         oTools = oPage.locator('nav button')
         for iTool in range(oTools.count()):
             oTool = oTools.nth(iTool)
@@ -62,9 +73,10 @@ with sync_playwright() as p:
         aWrong.extend(f'{sWhere}: {sOne}' for sOne in oPage.evaluate(CHECK))
     oContext.close()
 
-    tour({'width': 430, 'height': 874}, False)
-    tour({'width': 430, 'height': 874}, True)
-    tour({'width': 1300, 'height': 840}, True)
+    tour({'width': 430, 'height': 874}, 'photo')
+    for oSize in ({'width': 430, 'height': 874}, {'width': 1300, 'height': 840}):
+        tour(oSize, 'collage')
+        tour(oSize, 'film')
     aHigh = {sWhere: iHigh for sWhere, iHigh in mHeights.items() if iHigh not in (132, 172) and iHigh < 400}
     print('Panels of another height:', aHigh)
     print('\n'.join(aWrong) or 'Nothing to put right')

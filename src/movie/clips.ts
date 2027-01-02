@@ -12,9 +12,14 @@ export interface ClipFacts {
   h: number
   seconds: number
   sound: boolean
+  rate: number
 }
 /** From here on, the short side is more than what a cell can show. */
 export const LARGE = 1200
+/** And this is more than what a phone can go through. */
+export const HUGE = 2400
+/** The longest side of the picture of a video, which is only for knowing which one it is. */
+const POSTER = 1920
 const SHORT = 1080
 
 const open = (oFrom: ClipSource): Input => new Input({ formats: ALL_FORMATS, source: oFrom instanceof Blob ? new BlobSource(oFrom) : new CustomSource({ getSize: () => oFrom.size, read: oFrom.read, prefetchProfile: 'fileSystem' }) })
@@ -42,15 +47,18 @@ export const readClip = (oFrom: ClipSource): Promise<ClipFacts> =>
     const [iWide, iHigh, fEnd, fStart, oSound] = [await oTrack.getDisplayWidth(), await oTrack.getDisplayHeight(), await oTrack.computeDuration(), await oTrack.getFirstTimestamp(), await oInput.getPrimaryAudioTrack()]
     const fSeconds = fEnd - Math.max(0, fStart)
     if (!(fSeconds > 0)) throw new Error('Este vídeo está vacío.')
-    return { w: iWide, h: iHigh, seconds: Number(fSeconds.toFixed(3)), sound: !!oSound }
+    const { averagePacketRate: fRate } = await oTrack.computePacketStats(90)
+    return { w: iWide, h: iHigh, seconds: Number(fSeconds.toFixed(3)), sound: !!oSound, rate: Math.round(fRate) }
   })
-/** Its first instant, painted in the same way as all the others: when it begins to move, nothing changes. */
-export const posterOf = (oFrom: ClipSource): Promise<Blob> =>
+/** An instant of it, painted in the same way as all the others: when it begins to move, nothing changes. */
+export const pictureAt = (oFrom: ClipSource, fTime = 0, iMost = POSTER): Promise<Blob> =>
   withIt(oFrom, async (oInput) => {
     const oTrack = await pictureOf(oInput)
-    const oFrame = await new VideoSampleSink(oTrack).getSample(Math.max(0, await oTrack.getFirstTimestamp()))
+    const oFrame = await new VideoSampleSink(oTrack).getSample(Math.max(0, await oTrack.getFirstTimestamp()) + fTime)
     if (!oFrame) throw new Error('No se ha podido ver este vídeo.')
-    const [iWide, iHigh] = [await oTrack.getDisplayWidth(), await oTrack.getDisplayHeight()]
+    const [iRealWide, iRealHigh] = [await oTrack.getDisplayWidth(), await oTrack.getDisplayHeight()]
+    const fScale = Math.min(1, iMost / Math.max(iRealWide, iRealHigh))
+    const [iWide, iHigh] = [Math.round(iRealWide * fScale), Math.round(iRealHigh * fScale)]
     const oCanvas = new OffscreenCanvas(iWide, iHigh)
     const oRenderer = new Renderer(oCanvas)
     const oReel = oRenderer.reel(iWide, iHigh, false)
@@ -93,16 +101,21 @@ export async function soundFrom(oFrom: ClipSource): Promise<{ blob: Blob; second
 
 /** A video that is being seen: it gives its frames, and begins again when it ends. */
 export class MovingClip {
-  private constructor(private oInput: Input, private oSink: VideoSampleSink, readonly w: number, readonly h: number, private fStart: number, private fSeconds: number) {}
+  private constructor(private oInput: Input, private oSink: VideoSampleSink, private oPackets: EncodedPacketSink, readonly w: number, readonly h: number, private fStart: number, private fSeconds: number) {}
   static async open(oFrom: ClipSource, fSeconds: number): Promise<MovingClip> {
     const oInput = open(oFrom)
     try {
       const oTrack = await pictureOf(oInput)
-      return new MovingClip(oInput, new VideoSampleSink(oTrack), await oTrack.getDisplayWidth(), await oTrack.getDisplayHeight(), Math.max(0, await oTrack.getFirstTimestamp()), fSeconds)
+      return new MovingClip(oInput, new VideoSampleSink(oTrack), new EncodedPacketSink(oTrack), await oTrack.getDisplayWidth(), await oTrack.getDisplayHeight(), Math.max(0, await oTrack.getFirstTimestamp()), fSeconds)
     } catch (oError) {
       oInput.dispose()
       throw oError
     }
+  }
+  /** The nearest instant before that one whose picture is whole on its own: for getting to it, no other has to be worked out. */
+  async wholeBefore(fTime: number): Promise<number> {
+    const oPacket = await this.oPackets.getKeyPacket(this.fStart + fTime, { metadataOnly: true })
+    return oPacket ? Math.max(0, oPacket.timestamp - this.fStart) : fTime
   }
   /** One for each instant. Whoever gets a frame has to close it. */
   frames(aTimes: Iterable<number>): AsyncGenerator<VideoSample | null, void, unknown> {
@@ -119,6 +132,19 @@ export class MovingClip {
   }
 }
 
+/** Sound comes in crumbs, and one that is played on its own may click where it begins. */
+function together(aSome: { buffer: AudioBuffer; at: number }[]): { buffer: AudioBuffer; at: number } {
+  const [{ buffer: oFirst, at: fAt }] = aSome
+  const aSame = aSome.filter(({ buffer: oBuffer }) => oBuffer.sampleRate === oFirst.sampleRate && oBuffer.numberOfChannels === oFirst.numberOfChannels)
+  if (aSame.length < 2) return aSome[0]
+  const oWhole = new AudioBuffer({ length: aSame.reduce((iSum, { buffer: oBuffer }) => iSum + oBuffer.length, 0), numberOfChannels: oFirst.numberOfChannels, sampleRate: oFirst.sampleRate })
+  let iAt = 0
+  for (const { buffer: oBuffer } of aSame) {
+    for (let iChannel = 0; iChannel < oFirst.numberOfChannels; iChannel++) oWhole.copyToChannel(oBuffer.getChannelData(iChannel), iChannel, iAt)
+    iAt += oBuffer.length
+  }
+  return { buffer: oWhole, at: fAt }
+}
 /** What is heard, which also begins again. */
 export class Track {
   private constructor(private oInput: Input, private oTrack: InputAudioTrack, readonly seconds: number) {}
@@ -135,6 +161,19 @@ export class Track {
     const oSink = new AudioBufferSink(this.oTrack)
     for (let fBase = Math.floor(fFrom / this.seconds) * this.seconds; fBase < fTotal; fBase += this.seconds)
       for await (const { buffer: oBuffer, timestamp: fAt } of oSink.buffers(Math.max(0, fFrom - fBase), Math.min(this.seconds, fTotal - fBase))) yield { buffer: oBuffer, at: fBase + fAt }
+  }
+  /** What there is from one instant of it to another, in pieces of some tenths of a second and with the instant at which each begins. */
+  async *stretch(fFrom: number, fTo: number): AsyncGenerator<{ buffer: AudioBuffer; at: number }> {
+    let aSome: { buffer: AudioBuffer; at: number }[] = []
+    let fSome = 0
+    for await (const { buffer: oBuffer, timestamp: fAt } of new AudioBufferSink(this.oTrack).buffers(fFrom, fTo)) {
+      aSome.push({ buffer: oBuffer, at: fAt })
+      if ((fSome += oBuffer.duration) < 0.4) continue
+      yield together(aSome)
+      aSome = []
+      fSome = 0
+    }
+    if (aSome.length) yield together(aSome)
   }
   codec = () => this.oTrack.getCodec()
   config = () => this.oTrack.getDecoderConfig()

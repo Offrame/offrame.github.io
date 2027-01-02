@@ -7,7 +7,7 @@ import { penOf } from '../engine/colour'
 import { aroundOf } from '../engine/export-photo'
 import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
-import { Renderer, type Around, type Drawn } from '../engine/renderer'
+import { reachAround, Renderer, type Around, type Drawn, type Reel } from '../engine/renderer'
 import { scanOf, SILENT } from '../engine/tone'
 import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Back, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
@@ -20,11 +20,18 @@ import { paintSticker, type Dress } from '../sticker/sticker'
 import { areReady, openFonts } from '../text/fonts'
 import { layoutFor, marginOf, paintText } from '../text/paint'
 import type { TextBody } from '../text/style'
+import { pileUp, type PageOf } from '../film/joins'
+import { isPiece } from '../film/strip'
+import type { VideoSample } from 'mediabunny'
 import { dotsUnder, LiveSheet, Patches, unitsUnder, type Grid } from './live'
 import { paletteOf } from './palette'
 import { viewOf, type Camera, type Size } from './view'
 
 const COPY_SIDE = 2048
+/** In a film, the longest side of each frame, and how many videos and photos that are not seen now are kept in case they are again. */
+const FRAME_SIDE = 1920
+const MOST_REELS = 5
+const MOST_COPIES = 6
 /** Side of the picture of a layer in the panel. */
 const FACE = 112
 export const SQUARE = 156
@@ -133,6 +140,12 @@ export class Preview {
   /** The photos that fill letters, which are painted and not handed to the chip. */
   private mFillings = new Map<string, HTMLCanvasElement | null>()
   private oPainted = document.createElement('canvas')
+  /** The last frame of each video of a film. The one that was used last is at the end. */
+  private mReels = new Map<string, { reel: Reel; clip: string }>()
+  private oRaw: WebGLTexture | null = null
+  /** Of the frame that is being seen, for trying filters on it and for putting it right. */
+  private oSquares = new WeakMap<Layer, { square: HTMLCanvasElement; frame: number }>()
+  private iFilmed = 0
   private mInks = new Map<string, InkCopy>()
   private mStickers = new Map<string, StickerCopy>()
   private mPieces = new Map<string, Promise<Piece> | Piece>()
@@ -176,8 +189,9 @@ export class Preview {
     const oDoc = asSeen(oWhole)
     this.doc = oDoc
     this.oRub = null
-    for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo') void this.load(oLayer)
+    for (const oLayer of oDoc.layers) if (oLayer.kind === 'photo' && !this.isFilmed(oLayer)) void this.load(oLayer)
     this.dropFaces()
+    if (oDoc.film) this.dropUnseen()
     for (const [sLayer, oText] of this.mTexts) {
       if (oDoc.layers.some(({ id: sId }) => sId === sLayer)) continue
       this.oRenderer.forget(oText.texture)
@@ -195,6 +209,87 @@ export class Preview {
       this.mStickers.delete(sLayer)
     }
     this.paintSoon()
+  }
+
+  // ---- Films -----------------------------------------------------------------------------------
+
+  /** In a film, what a video shows is given to it frame by frame. */
+  private isFilmed(oLayer: Layer): oLayer is PhotoLayer & { clip: NonNullable<PhotoLayer['clip']> } {
+    return !!this.doc.film && oLayer.kind === 'photo' && !!oLayer.clip
+  }
+  /** What a video shows from now on. */
+  film(oLayer: Layer, oFrame: VideoSample): void {
+    if (this.bGone || oLayer.kind !== 'photo' || !oLayer.clip) return
+    const fReach = reachAround(lookOf(oLayer, aspectOf(this.doc)))
+    const [sClip] = oLayer.clip.parts
+    let oHeld = this.mReels.get(oLayer.id)
+    if (oHeld && oHeld.clip !== sClip) {
+      this.oRenderer.forgetReel(oHeld.reel)
+      oHeld = undefined
+    }
+    const bNew = !oHeld
+    this.oRaw ??= this.oRenderer.clean(1, 1)
+    const fScale = Math.min(1, FRAME_SIDE / Math.max(oFrame.displayWidth, oFrame.displayHeight))
+    oHeld ??= { clip: sClip, reel: this.oRenderer.reel(Math.max(2, Math.round(oFrame.displayWidth * fScale)), Math.max(2, Math.round(oFrame.displayHeight * fScale)), fReach > 0, this.oRaw) }
+    this.mReels.delete(oLayer.id)
+    this.mReels.set(oLayer.id, oHeld)
+    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach)
+    this.iFilmed++
+    if (bNew) this.tell.ready()
+  }
+  /** An instant of the film, with the frames of what moves in it. */
+  showFrame(oSeen: Doc, mFrames: Map<string, VideoSample>): void {
+    if (this.bGone || this.rehearsing) return
+    this.doc = asSeen(oSeen)
+    for (const oLayer of this.doc.layers) {
+      const oFrame = mFrames.get(oLayer.id)
+      if (oFrame) this.film(oLayer, oFrame)
+      else if (oLayer.kind === 'photo' && !this.isFilmed(oLayer)) void this.load(oLayer)
+    }
+    this.paint()
+  }
+  /** A photo that is going to be seen soon. */
+  warm(oLayer: PhotoLayer): void {
+    if (!this.bGone) void this.load(oLayer)
+  }
+  /** One that is seen and has nothing to show yet: until it does, what there was stays on the screen. */
+  private get waiting(): boolean {
+    return !!this.doc.film && this.doc.layers.some((oLayer) => !oLayer.hidden && this.isFilmed(oLayer) && !this.mReels.has(oLayer.id))
+  }
+  private filmed(oLayer: PhotoLayer & { clip: NonNullable<PhotoLayer['clip']> }): Pick<Drawn, 'texture' | 'around'> | null {
+    const oReel = this.mReels.get(oLayer.id)?.reel
+    if (!oReel) return null
+    // It has just been asked for something that looks at what is around each point
+    const fReach = reachAround(lookOf(oLayer, aspectOf(this.doc)))
+    if (fReach && !oReel.around) this.oRenderer.surround(oReel, fReach)
+    return { texture: oReel.texture, around: oReel.around }
+  }
+  private dropUnseen(): void {
+    const aSeen = new Set(this.doc.layers.map(({ id: sId }) => sId))
+    for (const [sId, { reel: oReel }] of this.mReels) {
+      if (this.mReels.size <= MOST_REELS) break
+      if (aSeen.has(sId)) continue
+      this.oRenderer.forgetReel(oReel)
+      this.mReels.delete(sId)
+    }
+    const aFaces = new Set(this.doc.layers.flatMap((oLayer) => (oLayer.kind === 'photo' ? [faceOf(oLayer)] : [])))
+    for (const [sFace, oCopy] of this.mCopies) {
+      if (this.mCopies.size <= MOST_COPIES) break
+      if (aFaces.has(sFace)) continue
+      this.oRenderer.forget(oCopy.texture)
+      this.oRenderer.forgetAround(oCopy.around)
+      this.mCopies.delete(sFace)
+    }
+  }
+  private squareOfFrame(oLayer: PhotoLayer): HTMLCanvasElement | undefined {
+    if (!this.mReels.has(oLayer.id)) return undefined
+    const oKnown = this.oSquares.get(oLayer)
+    if (oKnown?.frame === this.iFilmed) return oKnown.square
+    const fAspect = aspectOf(this.doc)
+    const oBare: PhotoLayer = { ...oLayer, recipe: PLAIN, filter: undefined, mask: undefined, opacity: 100, blend: 'normal', place: { x: 0.5, y: 0.5, w: Math.max(1, oLayer.ratio / fAspect), turn: 0, flipX: oLayer.place.flipX, flipY: oLayer.place.flipY } }
+    const oSquare = squareOf(this.snap(SQUARE * 2, [oBare]), this.bWide)
+    this.oSquares.set(oLayer, { square: oSquare, frame: this.iFilmed })
+    return oSquare
   }
 
   // ---- Pictures --------------------------------------------------------------------------------
@@ -265,7 +360,10 @@ export class Preview {
   /** What a layer lacks. For one without a picture, what the picture under it all lacks. */
   scanFor(oLayer: Layer): number[] | undefined {
     const oPicture = oLayer.kind === 'photo' ? oLayer : this.doc.layers.find((oOne) => oOne.kind === 'photo')
-    return oPicture?.kind === 'photo' ? this.copyOf(oPicture)?.scan : undefined
+    if (oPicture?.kind !== 'photo') return undefined
+    if (!this.isFilmed(oPicture)) return this.copyOf(oPicture)?.scan
+    const oSquare = this.squareOfFrame(oPicture)
+    return oSquare && scanOf(oSquare.getContext('2d')!.getImageData(0, 0, SQUARE, SQUARE).data)
   }
   /** What a filter would be tried on: the photo of the layer or, if it has none, what is under it. */
   squareFor(oLayer: Layer): HTMLCanvasElement | undefined {
@@ -274,7 +372,7 @@ export class Preview {
       const oPiece = this.pieceOf(oLayer)
       return oPiece instanceof Promise ? undefined : squareOf(oPiece.photo, this.bWide)
     }
-    if (oLayer.kind === 'photo') return this.copyOf(oLayer)?.square
+    if (oLayer.kind === 'photo') return this.isFilmed(oLayer) ? this.squareOfFrame(oLayer) : this.copyOf(oLayer)?.square
     const aUnder = this.doc.layers.slice(0, this.doc.layers.indexOf(oLayer)).filter((oOne) => !oOne.hidden)
     return this.loading ? undefined : squareOf(this.snap(SQUARE * 2, aUnder), this.bWide)
   }
@@ -283,13 +381,13 @@ export class Preview {
     return this.mCopies.get(faceOf(oLayer))?.thumb
   }
   get loading(): boolean {
-    return this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !oLayer.hidden && !this.oLost.has(oLayer.picture) && !this.copyOf(oLayer))
+    return this.waiting || this.doc.layers.some((oLayer) => oLayer.kind === 'photo' && !this.isFilmed(oLayer) && !oLayer.hidden && !this.oLost.has(oLayer.picture) && !this.copyOf(oLayer))
   }
 
   /** The colours that there are most of in the photo of the project. */
   palette(): string[] {
     const oFirst = this.doc.layers.find((oLayer) => oLayer.kind === 'photo')
-    const oSquare = oFirst?.kind === 'photo' ? this.copyOf(oFirst)?.square : undefined
+    const oSquare = oFirst && this.squareFor(oFirst)
     return oSquare ? paletteOf(oSquare.getContext('2d')!.getImageData(0, 0, SQUARE, SQUARE).data) : []
   }
   /** What is being seen, as a sheet on which a colour can be read. */
@@ -374,7 +472,7 @@ export class Preview {
   /** What some layers show together, from front to back, cut close around them. Nothing if there is nothing to see. */
   async faceOfAll(aFront: Layer[]): Promise<string> {
     const aLayers = [...aFront].reverse().filter(({ hidden: bHidden }) => !bHidden || aFront.length === 1)
-    for (const oLayer of aLayers) await (oLayer.kind === 'photo' ? this.load(oLayer) : oLayer.kind === 'sticker' ? this.pieceOf(oLayer) : oLayer.kind === 'text' ? openFonts(oLayer.text) : undefined)
+    for (const oLayer of aLayers) await (oLayer.kind === 'photo' ? !this.isFilmed(oLayer) && this.load(oLayer) : oLayer.kind === 'sticker' ? this.pieceOf(oLayer) : oLayer.kind === 'text' ? openFonts(oLayer.text) : undefined)
     const oAround = boxAround(this.doc, aLayers)
     const oBox = oAround && overlap(oAround, WHOLE)
     if (!oBox || this.bGone || this.rehearsing || this.oLive.busy) return ''
@@ -645,6 +743,10 @@ export class Preview {
       const { texture: oTexture, region: oRegion } = this.inkOf(oLayer)
       return { ...oShared, texture: oTexture, part: { x: (oRegion.x - oFrame.x) / oFrame.w, y: (oRegion.y - oFrame.y) / oFrame.h, w: oRegion.w / oFrame.w, h: oRegion.h / oFrame.h } }
     }
+    if (this.isFilmed(oLayer)) {
+      const oFrame = this.filmed(oLayer)
+      return oFrame && { ...oShared, ...oFrame }
+    }
     const oCopy = this.copyOf(oLayer)
     if (!oCopy) return null
     const oDetail = bDetail ? this.mDetails.get(oLayer.id) : undefined
@@ -663,7 +765,21 @@ export class Preview {
     }
     return this.oBack ? [{ texture: this.oBack.texture, look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT } }] : []
   }
+  /** In a film, the pieces that are seen go each one on its own page, with the change from one to the other. */
+  private filmPile(bDetail: boolean): Drawn[] {
+    const { layers: aLayers, film: oFilm, back: oBack } = this.doc
+    const plain = (oLayer: Layer): Layer => (this.original ? ({ ...oLayer, recipe: PLAIN, filter: undefined, mask: undefined, opacity: 100, blend: 'normal' } as Layer) : oLayer)
+    const aPages = aLayers.filter(isPiece).flatMap((oPiece): PageOf[] => this.drawnOne(plain(oPiece), bDetail).map((oDrawn) => ({ drawn: oDrawn, ratio: oPiece.ratio })))
+    const aPieces = pileUp(aPages, { texture: this.backDrawn()[0]?.texture, self: oBack?.kind === 'self' ? oBack.blur : undefined }, aspectOf(this.doc), oFilm?.now, (sColour) => this.oRenderer.plain(sColour))
+    if (this.original) return aPieces
+    const oLive = bDetail ? this.liveDrawn() : undefined
+    const sAbove = this.oLive.among?.above
+    const aOver = aLayers.filter((oLayer) => !isPiece(oLayer) && !oLayer.hidden)
+    const bUnder = !!oLive && !!sAbove && aLayers.some((oLayer) => isPiece(oLayer) && oLayer.id === sAbove)
+    return [...aPieces, ...(bUnder ? [oLive] : []), ...aOver.flatMap((oLayer) => [...this.drawnOne(oLayer, bDetail), ...(oLive && oLayer.id === sAbove ? [oLive] : [])]), ...(oLive && !bUnder && !aOver.some(({ id: sId }) => sId === sAbove) ? [oLive] : [])]
+  }
   private pile(bDetail: boolean): Drawn[] {
+    if (this.doc.film) return this.filmPile(bDetail)
     if (this.original) {
       const oFirst = this.doc.layers.find((oLayer) => oLayer.kind === 'photo')
       const aPhotos = this.doc.grid ? celled(this.doc) : oFirst?.kind === 'photo' ? [oFirst] : []
@@ -686,7 +802,7 @@ export class Preview {
   paint(): void {
     cancelAnimationFrame(this.iFrame)
     this.iFrame = 0
-    if (this.bGone) return
+    if (this.bGone || this.waiting) return
     this.rubNow()
     const oVeiled = this.doc.layers.find((oLayer) => oLayer.id === this.veil)
     this.oRenderer.draw(this.pile(true), {
@@ -764,7 +880,7 @@ export class Preview {
       }
     }
     for (const oLayer of this.doc.layers) {
-      if (oLayer.kind !== 'photo' || oLayer.hidden || this.mDetails.has(oLayer.id)) continue
+      if (oLayer.kind !== 'photo' || oLayer.hidden || this.isFilmed(oLayer) || this.mDetails.has(oLayer.id)) continue
       const oCopy = this.copyOf(oLayer)
       const fNeeded = oLayer.place.w * this.doc.w * this.camera.zoom * this.fDots
       if (!oCopy || oCopy.full <= oCopy.w || fNeeded < oCopy.w * 1.1) continue

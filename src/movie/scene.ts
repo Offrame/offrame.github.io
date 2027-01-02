@@ -15,6 +15,38 @@ import type { Size } from './pace'
 
 const MOST_SIDE = 4096
 
+/** What is going to be painted of a layer, with its mask if it has one. */
+export function maskedIn(oRenderer: Renderer, { look: oLook, mask: oMask, faded: oFaded }: DocSource, oSize: Size): Drawn {
+  const oDrawn: Drawn = { look: oLook, faded: oFaded }
+  if (!oMask) return oDrawn
+  const oSheet = oMask.paint(Math.min(MOST_SIDE, Math.ceil(oMask.page ? Math.max(oSize.w, oSize.h) : Math.max(oLook.box.w * oSize.w, oLook.box.h * oSize.h))))
+  oDrawn.mask = { texture: oRenderer.upload(oSheet), inverse: oMask.inverse, page: oMask.page }
+  release(oSheet)
+  return oDrawn
+}
+/** The place for the frames of a video that is going to be seen that wide, which is never more than what it has. */
+export function reelFor(oRenderer: Renderer, oClip: Size, iWide: number, bAround: boolean, oRaw?: WebGLTexture): Reel {
+  const fScale = Math.min(1, iWide / oClip.w, MOST_SIDE / Math.max(oClip.w, oClip.h))
+  return oRenderer.reel(Math.max(2, Math.round(oClip.w * fScale)), Math.max(2, Math.round(oClip.h * fScale)), bAround, oRaw)
+}
+/** What is still, at the size at which it is going to be seen. Something that grows is painted as large as it gets to be. */
+export async function pictureIn(oRenderer: Renderer, oDrawn: Drawn, oSource: DocSource, oSize: Size, fGrows = 1): Promise<void> {
+  if (!oSource.open) return
+  const { look: oLook } = oSource
+  const iWide = Math.ceil(oLook.box.w * oSize.w * fGrows)
+  const fReach = reachAround(oLook)
+  const oPicture = await oSource.open(Math.min(MOST_SIDE, iWide))
+  const aFixes = (await oSource.fixes?.()) ?? []
+  if (fReach) oDrawn.around = aroundOf(oRenderer, oPicture, fReach, aFixes)
+  const fScale = Math.min(1, iWide / oPicture.width, MOST_SIDE / Math.max(oPicture.width, oPicture.height))
+  const oSheet = new OffscreenCanvas(Math.max(1, Math.round(oPicture.width * fScale)), Math.max(1, Math.round(oPicture.height * fScale)))
+  drawFixed(penOf(oSheet, false), oPicture, aFixes, { x: 0, y: 0, w: oPicture.width, h: oPicture.height }, oSheet.width, oSheet.height)
+  oDrawn.texture = oRenderer.upload(oSheet, undefined, true)
+  release(oSheet)
+  aFixes.forEach(({ image: oImage }) => oImage.close())
+  shut(oPicture)
+}
+
 export class Scene {
   private aDrawn: Drawn[] = []
   private aMoving: { clip: MovingClip; reel: Reel; drawn: Drawn; reach: number }[] = []
@@ -47,34 +79,16 @@ export class Scene {
     this.aDrawn.push({ texture: this.oRenderer.upload(oSheet), look: { box: WHOLE, opacity: 1, blend: 'normal', tone: SILENT } })
   }
   private async add(oSource: DocSource, oSize: Size): Promise<void> {
-    const { layer: oLayer, look: oLook, mask: oMask, faded: oFaded } = oSource
+    const { layer: oLayer, look: oLook } = oSource
     const oRenderer = this.oRenderer
-    const [iWide, iHigh] = [Math.ceil(oLook.box.w * oSize.w), Math.ceil(oLook.box.h * oSize.h)]
-    const fReach = reachAround(oLook)
-    const oDrawn: Drawn = { look: oLook, faded: oFaded }
-    if (oMask) {
-      const oSheet = oMask.paint(Math.min(MOST_SIDE, oMask.page ? Math.max(oSize.w, oSize.h) : Math.max(iWide, iHigh)))
-      oDrawn.mask = { texture: oRenderer.upload(oSheet), inverse: oMask.inverse, page: oMask.page }
-      release(oSheet)
-    }
+    const oDrawn = maskedIn(oRenderer, oSource, oSize)
     if (oLayer && isMoving(oLayer)) {
       const oClip = await MovingClip.open(openClip(oLayer.clip), oLayer.clip.seconds)
-      const fScale = Math.min(1, iWide / oClip.w, MOST_SIDE / Math.max(oClip.w, oClip.h))
-      const oReel = oRenderer.reel(Math.max(2, Math.round(oClip.w * fScale)), Math.max(2, Math.round(oClip.h * fScale)), fReach > 0)
+      const fReach = reachAround(oLook)
+      const oReel = reelFor(oRenderer, oClip, Math.ceil(oLook.box.w * oSize.w), fReach > 0)
       oDrawn.texture = oReel.texture
       this.aMoving.push({ clip: oClip, reel: oReel, drawn: oDrawn, reach: fReach })
-    } else if (oSource.open) {
-      const oPicture = await oSource.open(Math.min(MOST_SIDE, iWide))
-      const aFixes = (await oSource.fixes?.()) ?? []
-      if (fReach) oDrawn.around = aroundOf(oRenderer, oPicture, fReach, aFixes)
-      const fScale = Math.min(1, iWide / oPicture.width, MOST_SIDE / Math.max(oPicture.width, oPicture.height))
-      const oSheet = new OffscreenCanvas(Math.max(1, Math.round(oPicture.width * fScale)), Math.max(1, Math.round(oPicture.height * fScale)))
-      drawFixed(penOf(oSheet, false), oPicture, aFixes, { x: 0, y: 0, w: oPicture.width, h: oPicture.height }, oSheet.width, oSheet.height)
-      oDrawn.texture = oRenderer.upload(oSheet, undefined, true)
-      release(oSheet)
-      aFixes.forEach(({ image: oImage }) => oImage.close())
-      shut(oPicture)
-    }
+    } else await pictureIn(oRenderer, oDrawn, oSource, oSize)
     this.aDrawn.push(oDrawn)
   }
 

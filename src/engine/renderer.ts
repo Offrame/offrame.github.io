@@ -77,6 +77,8 @@ export interface Reel {
   texture: WebGLTexture
   around?: Around
   raw: WebGLTexture
+  /** Others use the same one, one after another. */
+  lent?: boolean
   sheets: Sheet[]
 }
 const MOST_CORNERS = 8
@@ -94,6 +96,7 @@ export class Renderer {
   /** The whole document in small, which is what an adjustment layer looks at. */
   private aSmall: Sheet[] = []
   private bFine: boolean
+  private mPlain = new Map<string, WebGLTexture>()
 
   constructor(oCanvas: OffscreenCanvas | HTMLCanvasElement = new OffscreenCanvas(1, 1), readonly wide = false) {
     this.canvas = oCanvas
@@ -190,6 +193,18 @@ export class Renderer {
     }
     return oTexture
   }
+  /** A sheet of one colour. */
+  plain(sColour: string): WebGLTexture {
+    let oTexture = this.mPlain.get(sColour)
+    if (!oTexture) {
+      const oSheet = new OffscreenCanvas(1, 1)
+      const oPen = oSheet.getContext('2d')!
+      oPen.fillStyle = sColour
+      oPen.fillRect(0, 0, 1, 1)
+      this.mPlain.set(sColour, (oTexture = this.upload(oSheet)))
+    }
+    return oTexture
+  }
   /** A clear texture, to be filled in piece by piece. */
   clean(iWide: number, iHigh: number, oTexture: WebGLTexture = this.blank(0, 0)): WebGLTexture {
     const oGl = this.gl
@@ -214,10 +229,10 @@ export class Renderer {
   // ---- Videos ----------------------------------------------------------------------------------
 
   /** With `bAround`, what surrounds each point of it is going to be needed. */
-  reel(iWide: number, iHigh: number, bAround: boolean): Reel {
+  reel(iWide: number, iHigh: number, bAround: boolean, oRaw?: WebGLTexture): Reel {
     const oSheet = this.sheet(iWide, iHigh)
     const { w, h } = smallSize(iWide, iHigh)
-    return { texture: oSheet.texture, raw: this.blank(0, 0), sheets: bAround ? [oSheet, this.sheet(w, h)] : [oSheet] }
+    return { texture: oSheet.texture, raw: oRaw ?? this.blank(0, 0), lent: !!oRaw, sheets: bAround ? [oSheet, this.sheet(w, h)] : [oSheet] }
   }
   /** Changes what a reel shows. The picture comes turned some quarters, and maybe as in a mirror. */
   film(oReel: Reel, oPicture: Picture, iQuarters = 0, bFlip = false, fReach = 1): void {
@@ -234,9 +249,18 @@ export class Renderer {
     this.forgetAround(oReel.around)
     oReel.around = this.around(oSmall.texture, oSmall.w, oSmall.h, fReach)
   }
+  /** Works out what surrounds each point of what a reel is already showing. */
+  surround(oReel: Reel, fReach: number): void {
+    const [{ w: iWide, h: iHigh }] = oReel.sheets
+    const { w, h } = smallSize(iWide, iHigh)
+    oReel.sheets[1] ??= this.sheet(w, h)
+    this.pass(COPY, oReel.texture, oReel.sheets[1])
+    this.forgetAround(oReel.around)
+    oReel.around = this.around(oReel.sheets[1].texture, w, h, fReach)
+  }
   forgetReel(oReel: Reel): void {
     this.forgetAround(oReel.around)
-    this.forget(oReel.raw)
+    if (!oReel.lent) this.forget(oReel.raw)
     this.drop(oReel.sheets)
   }
 
@@ -493,7 +517,7 @@ export class Renderer {
   dispose(): void {
     this.drop([...this.aSheets, ...this.aSmall])
     for (const { program: oProgram } of this.mPrograms.values()) this.gl.deleteProgram(oProgram)
-    this.forget(this.oFull, this.oCurve)
+    this.forget(this.oFull, this.oCurve, ...this.mPlain.values())
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
     this.canvas.width = this.canvas.height = 1
   }

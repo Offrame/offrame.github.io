@@ -5,11 +5,13 @@ import { WHOLE } from './engine/recipe'
 import { Renderer } from './engine/renderer'
 import { SILENT } from './engine/tone'
 import { newCollage } from './collage/collage'
+import { newFilm } from './film/strip'
+import { readyFilm } from './film/tools'
 import { MOST_CELLS } from './collage/grid'
 import { bringAll } from './project/bring'
 import { newId } from './project/model'
 import { loadFonts } from './project/own-fonts'
-import { collageName, projectName, takePhoto } from './project/photos'
+import { collageName, filmName, projectName, takePhoto } from './project/photos'
 import { Session, type Card } from './project/session'
 import { useTemplate } from './project/templates'
 import EditorScreen from './screens/EditorScreen.vue'
@@ -51,7 +53,9 @@ async function open(work: () => Promise<Session>): Promise<void> {
   bOpening.value = true
   try {
     await Promise.all([askColours(), loadFonts().catch(sayError)])
-    oSession.value = await work()
+    const oNew = await work()
+    if (oNew.whole.value.film) await readyFilm()
+    oSession.value = oNew
     go('editor')
   } catch (oError) {
     sayError(oError)
@@ -72,6 +76,11 @@ const startCollage = (aFiles: File[]): Promise<void> =>
     const aPhotos = await bringAll(aFiles.slice(0, MOST_CELLS), sId)
     if (aFiles.length > MOST_CELLS) say(`Caben ${MOST_CELLS}: se han cogido los primeros`)
     return Session.startWith(sId, collageName(), newCollage(aPhotos), 'Hacer el collage')
+  })
+const startFilm = (aFiles: File[]): Promise<void> =>
+  open(async () => {
+    const sId = newId()
+    return Session.startWith(sId, filmName(), newFilm(await bringAll(aFiles, sId, true)), 'Empezar el vídeo')
   })
 const startFrom = (oCard: Card, aFiles: File[]): Promise<void> =>
   open(async () => {
@@ -94,7 +103,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <MenuScreen v-if="sScreen === 'menu'" :opening="bOpening" @photo="startWith" @collage="startCollage" @open="(sId) => open(() => Session.open(sId))" @go="go" />
+  <MenuScreen v-if="sScreen === 'menu'" :opening="bOpening" @photo="startWith" @collage="startCollage" @film="startFilm" @open="(sId) => open(() => Session.open(sId))" @go="go" />
   <ProjectsScreen v-else-if="sScreen === 'projects'" @open="(sId) => open(() => Session.open(sId))" @leave="go('menu')" />
   <TemplatesScreen v-else-if="sScreen === 'templates'" :opening="bOpening" @use="startFrom" @leave="go('menu')" />
   <PrivacyScreen v-else-if="sScreen === 'privacy'" @leave="go('menu')" @lab="go('lab')" @ai="go('ai')" />

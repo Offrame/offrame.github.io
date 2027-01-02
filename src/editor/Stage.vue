@@ -21,7 +21,8 @@ import { fitCamera, moveCamera, pinchPlace, snapPlace, snapTurn, toDoc, toStage,
 import { calm } from '../ui/calm'
 import { MEDIA_TYPES } from '../ui/picking'
 
-const { original = false } = defineProps<{ original?: boolean }>()
+/** `running`: it is a film and it is being played. What is in hand is not where it says. */
+const { original = false, running = false } = defineProps<{ original?: boolean; running?: boolean }>()
 const emit = defineEmits<{ lost: [] }>()
 const oSession = useSession()
 const oDesk = useDesk()
@@ -50,6 +51,7 @@ const oFramed = computed<Placed | null>(() => {
   const oLayer = layer.value
   const oDoc = oSession.doc.value
   // A whole group is held as if it were one picture
+  if (running) return null
   if (oSession.group.value) return canMove(oDesk) && !oSession.group.value.hidden ? handleOf(oDoc, oSession.group.value.id) : null
   // One that is in a cell of a collage has the outline of its cell, and is moved in another way
   if (!canMove(oDesk, oLayer) || !isPlaced(oLayer) || isOut(oDoc, oLayer) || (oLayer.kind === 'photo' && oLayer.cell) || (oLayer.locked && oDoc.layers[0] === oLayer)) return null
@@ -574,7 +576,7 @@ function tap(iFingers: number, oSpot: Spot, fTime: number): void {
     oSession.selected.value = (oShape ?? aLayers[0]).id
     return
   }
-  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !isOut(oSession.doc.value, oLayer) && (!isStill(oSession.doc.value, oLayer) || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && (oDesk.tool !== 'stickers' || oDesk.wide || oLayer.kind === 'sticker') && (oLayer.kind !== 'draw' || oDesk.wide || oDesk.tool === 'layers') && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
+  const oHit = [...aLayers].reverse().find((oLayer): oLayer is Placed => isPlaced(oLayer) && !isOut(oSession.doc.value, oLayer) && (!isStill(oSession.doc.value, oLayer) || (bText && oLayer.kind === 'text')) && (!bText || oLayer.kind === 'text') && (oDesk.tool !== 'stickers' || oDesk.wide || oLayer.kind === 'sticker') && (oLayer.kind !== 'draw' || oDesk.wide || ['layers', 'film'].includes(oDesk.tool)) && isOn(oLayer, oSpot, oLayer.kind === 'text' ? 8 : 0))
   // Two touches on a text, or one on the one that is already in hand, are for writing it
   if (oHit?.kind === 'text' && (bTwice || (oDesk.open && oDesk.tool === 'text' && oHit.id === oSession.selected.value))) {
     bAsksWrite = true
@@ -735,7 +737,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
   <div ref="root" class="stage" :class="{ masking: fTip }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @pointerleave="oTip.seen = false" @click="click" @wheel.prevent="wheel" @contextmenu.prevent>
     <canvas ref="canvas" role="img" :aria-label="`${oSession.name.value}, ${oSession.doc.value.w} por ${oSession.doc.value.h} píxeles`" />
     <canvas ref="over" class="sheet" aria-hidden="true" width="1" height="1" />
-    <p v-if="bLoading" class="wait" role="status">Abriendo la foto…</p>
+    <p v-if="bLoading" class="wait" role="status">{{ oSession.whole.value.film ? 'Abriendo el vídeo…' : 'Abriendo la foto…' }}</p>
 
     <template v-if="!original && !oDesk.crop">
       <svg v-if="oCells.outline.value || oCells.target.value" class="lines" aria-hidden="true" :width="oStage.w" :height="oStage.h">
@@ -778,7 +780,7 @@ defineExpose({ fit, zoomIn: () => zoomAt({ x: oStage.value.w / 2, y: oStage.valu
           <button type="button" :aria-label="`Borrar el ${sWhat}`" :disabled="oFramed.locked" @click.stop="dropText"><Icon name="bin" :size="19" /></button>
           <button type="button" :aria-label="`${oFramed.locked ? 'Desbloquear' : 'Bloquear'} el ${sWhat}`" :aria-pressed="oFramed.locked" @click.stop="toggleLock"><Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="19" /></button>
         </div>
-        <button v-else-if="oDesk.tool !== 'layers' && !oDesk.wide" type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
+        <button v-else-if="!['layers', 'film'].includes(oDesk.tool) && !oDesk.wide" type="button" class="lock" :aria-pressed="oFramed.locked" :style="oLockSpot!" @pointerdown.stop @click="toggleLock">
           <Icon :name="oFramed.locked ? 'locked' : 'unlocked'" :size="17" />{{ oFramed.locked ? 'Bloqueada' : 'Bloquear' }}
         </button>
       </template>

@@ -1,6 +1,6 @@
 # Offrame
 
-Editor de fotos con capas que funciona sin conexión y no envía nada a ningún sitio. https://offrame.github.io
+Editor de fotos y vídeos con capas que funciona sin conexión y no envía nada a ningún sitio. https://offrame.github.io
 
 ## Cómo está hecho
 
@@ -10,6 +10,7 @@ Editor de fotos con capas que funciona sin conexión y no envía nada a ningún 
 | `src/project` | Qué es un proyecto, su historial y cómo se guarda cifrado |
 | `src/collage` | Cómo se reparte una página entre fotos, las plantillas y el fondo |
 | `src/movie` | Los vídeos del collage: leerlos, verlos en movimiento y crear el MP4 |
+| `src/film` | El editor de vídeo: la línea de tiempo, las transiciones, la mezcla de sonido y lo que se ve en cada instante |
 | `src/editor` | El escenario con los gestos, los paneles y la vista de capas separadas |
 | `src/screens` | Menú, proyectos, editor, privacidad y prueba del dispositivo |
 | `src/sw.ts` | Lo que permite abrirla sin conexión y que una versión nueva espere permiso |
@@ -34,6 +35,7 @@ GitHub Actions no publica si falla alguna de estas pruebas:
 - `scripts/journey.py foto.jpg`: el recorrido completo de una persona con una foto.
 - `scripts/collage.py`: y el de una persona con un collage.
 - `scripts/movie.py`: y con vídeos dentro: lo que se ve, lo que se oye y lo que sale.
+- `scripts/film.py`: el editor de vídeo de principio a fin: lo que se monta con el dedo es lo que sale en el MP4.
 - `scripts/ai.py`: las pruebas de inteligencia artificial, sin conexión: entiende, sigue, y lo que se pega en un chat no cuenta nada.
 - `scripts/access.py`: nombres, contraste y orden en todas las herramientas, y que ningún panel mueva la foto.
 

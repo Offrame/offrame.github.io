@@ -5,32 +5,18 @@ import { openClip } from '../project/clips'
 import type { Clip } from '../project/model'
 import type { Track } from './clips'
 import { RATE } from './pace'
+import { pause, Speaker } from './speaker'
 import type { Scene } from './scene'
 
 const LATE = 0.07
 const LOST = 0.8
 /** How much sound is got ready, in seconds. */
 const AHEAD = 1.5
-const pause = (fSeconds: number): Promise<void> => new Promise((fnDone) => setTimeout(fnDone, fSeconds * 1000))
 
-/** What is heard, tied to the clock of the sound card. It has to be made right after a touch, or the phone keeps it silent. */
-class Voice {
-  private oContext = new AudioContext()
+/** What is heard of a collage. */
+class Voice extends Speaker {
   private aSources = new Set<AudioBufferSourceNode>()
   private iRun = 0
-  constructor() {
-    // Without this, an iPhone with the silent switch on plays nothing
-    const oSession = (navigator as { audioSession?: { type: string } }).audioSession
-    if (oSession) oSession.type = 'playback'
-  }
-  async wake(): Promise<boolean> {
-    await Promise.race([this.oContext.resume(), pause(0.4)])
-    return this.oContext.state === 'running'
-  }
-  /** What is being heard now, which with wireless earphones is not what has just been sent. */
-  now = (): number => this.oContext.currentTime - (this.oContext.outputLatency || 0)
-  /** The first instant at which something that is sent now can begin. */
-  soon = (): number => this.oContext.currentTime + 0.06
   async play(oTrack: Track, fStart: number, fFrom: number, fTotal: number): Promise<void> {
     const iRun = ++this.iRun
     try {
@@ -61,11 +47,9 @@ class Voice {
     for (const oSource of this.aSources) oSource.stop()
     this.aSources.clear()
   }
-  close(): void {
+  override close(): void {
     this.hush()
-    void this.oContext.close()
-    const oSession = (navigator as { audioSession?: { type: string } }).audioSession
-    if (oSession) oSession.type = 'auto'
+    super.close()
   }
 }
 

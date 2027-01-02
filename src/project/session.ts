@@ -2,6 +2,7 @@
    by hand: iOS may close the page at any moment without asking. */
 
 import { computed, ref, shallowRef } from 'vue'
+import { lastInstant, seenAt, slotAt, weave } from '../film/strip'
 import { groupOf } from './groups'
 import { History, type PackedHistory } from './history'
 import { findLayer, newDoc, newId, picturesOf, renamePictures, renameShared, type Doc, type Group, type Layer } from './model'
@@ -30,7 +31,12 @@ export interface SavedProject {
 const SAVE_AFTER = 500
 
 export class Session {
+  /** What is being edited. In a film, only what there is at the instant that is being looked at: for whoever edits it, there is no time. */
   readonly doc = shallowRef<Doc>({ w: 1, h: 1, layers: [] })
+  /** All of it. Without time, the same as the other. */
+  readonly whole = shallowRef<Doc>({ w: 1, h: 1, layers: [] })
+  /** The second of the film that is being looked at. */
+  readonly time = shallowRef(0)
   readonly name = ref('')
   readonly selected = ref('')
   readonly state = ref<'saved' | 'saving' | 'failed'>('saved')
@@ -60,6 +66,7 @@ export class Session {
     this.sThumb = sThumb
     this.show()
     this.selected.value = sSelected && (findLayer(this.doc.value, sSelected) || groupOf(this.doc.value, sSelected)) ? sSelected : (this.doc.value.layers[0]?.id ?? '')
+    this.follow()
   }
 
   static start(sId: string, sName: string, oPicture: FreshPicture): Session {
@@ -102,10 +109,34 @@ export class Session {
     await this.sweep().catch(() => {})
   }
   edit(oDoc: Doc, sLabel: string, sJoin = ''): void {
-    if (oDoc === this.doc.value || this.bClosed) return
+    if (oDoc === this.doc.value) return
+    const { value: oWhole } = this.whole
+    this.editWhole(oWhole.film ? weave(oWhole, this.doc.value, oDoc, this.time.value) : oDoc, sLabel, sJoin)
+  }
+  /** For what has to do with time. */
+  editWhole(oDoc: Doc, sLabel: string, sJoin = ''): void {
+    if (oDoc === this.whole.value || this.bClosed) return
     this.oHistory.add(oDoc, sLabel, sJoin)
     this.show()
     this.saveSoon()
+  }
+  /** Goes to another instant of the film. What is in hand is always something that is seen. */
+  look(fTime: number): void {
+    this.time.value = Math.max(0, Math.min(lastInstant(this.whole.value), fTime))
+    this.showSeen()
+    this.follow()
+  }
+  private follow(): void {
+    if (!this.whole.value.film || this.layer.value || this.group.value) return
+    this.selected.value = slotAt(this.whole.value, this.time.value)?.piece.id ?? ''
+  }
+  private showSeen(): void {
+    const { value: oWhole } = this.whole
+    const oSeen = seenAt(oWhole, this.time.value)
+    const { value: oWas } = this.doc
+    // The same things in the same way are the same document: nobody has to look at it again
+    const bSame = (Object.keys({ ...oSeen, ...oWas }) as (keyof Doc)[]).every((sKey) => sKey === 'layers' || oSeen[sKey] === oWas[sKey]) && oSeen.layers.length === oWas.layers.length && oSeen.layers.every((oLayer, i) => oLayer === oWas.layers[i])
+    if (!bSame) this.doc.value = oSeen
   }
   settle(): void {
     this.oHistory.settle()
@@ -129,8 +160,13 @@ export class Session {
   }
   private step(sLabel: string | null): string | null {
     if (sLabel === null) return null
-    const { layers: aWas, groups: aGroupsWas = [] } = this.doc.value
+    const { layers: aWas, groups: aGroupsWas = [] } = this.whole.value
     this.show()
+    if (this.whole.value.film) {
+      this.follow()
+      this.saveSoon()
+      return sLabel
+    }
     if (!this.layer.value && !this.group.value) {
       // What was in hand is no longer there: what has come back in its place is taken
       const { layers: aNow, groups: aGroups = [] } = this.doc.value
@@ -141,7 +177,11 @@ export class Session {
     return sLabel
   }
   private show(): void {
-    this.doc.value = this.oHistory.now
+    this.whole.value = this.oHistory.now
+    if (this.whole.value.film) {
+      this.time.value = Math.min(this.time.value, lastInstant(this.whole.value))
+      this.showSeen()
+    } else this.doc.value = this.whole.value
     this.canUndo.value = this.oHistory.canUndo
     this.canRedo.value = this.oHistory.canRedo
   }
@@ -163,7 +203,7 @@ export class Session {
     clearTimeout(this.iTimer)
     this.iTimer = 0
     return (this.oSaving = this.oSaving.then(async () => {
-      const { w, h, layers: aLayers } = this.doc.value
+      const { w, h, layers: aLayers } = this.whole.value
       this.sThumb = this.snap?.() || this.sThumb
       const oBody: SavedProject = { version: 1, name: this.name.value, created: this.iCreated, selected: this.selected.value, history: this.oHistory.pack() }
       const oCard: Card = { id: this.id, name: this.name.value, created: this.iCreated, changed: Date.now(), w, h, layers: aLayers.length, thumb: this.sThumb }

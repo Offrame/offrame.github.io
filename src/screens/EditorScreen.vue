@@ -8,17 +8,26 @@ import CutPanel from '../editor/CutPanel.vue'
 import CutStage from '../editor/CutStage.vue'
 import DrawPanel from '../editor/DrawPanel.vue'
 import CollagePanel from '../editor/CollagePanel.vue'
-import { canMove, setDesk, toolsOf, type ToolId } from '../editor/desk'
+import { canMove, setDeck, setDesk, toolsOf, type ToolId } from '../editor/desk'
 import ErasePanel from '../editor/ErasePanel.vue'
 import ExportSheet from '../editor/ExportSheet.vue'
+import FilmBar from '../editor/FilmBar.vue'
+import FilmPanel from '../editor/FilmPanel.vue'
+import { addOver } from '../editor/filming'
 import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
 import LayerStack from '../editor/LayerStack.vue'
 import MoviePlayer from '../editor/MoviePlayer.vue'
+import PagePanel from '../editor/PagePanel.vue'
 import Stage from '../editor/Stage.vue'
 import StickerPanel from '../editor/StickerPanel.vue'
 import TextPanel from '../editor/TextPanel.vue'
+import Timeline from '../editor/Timeline.vue'
+import TunePanel from '../editor/TunePanel.vue'
 import Writer from '../editor/Writer.vue'
+import { film as filmTools } from '../film/tools'
+import { isPiece, piecesOf, removePiece, slotAt, splitAt } from '../film/strip'
+import { isClipFile } from '../project/clips'
 import { cropDoc, fitCrop, isSameCrop, startCrop } from '../project/crop'
 import { framesIn } from '../movie/pace'
 import { Player } from '../movie/player'
@@ -35,6 +44,10 @@ import { meanwhile, opening, say, sayError } from '../ui/notice'
 const { session: oSession } = defineProps<{ session: Session }>()
 const emit = defineEmits<{ leave: [] }>()
 const { desk: oDesk, preview: oPreview } = setDesk(oSession)
+/** In a film there is something that moves it. */
+const bFilm = !!oSession.whole.value.film
+const oDeck = bFilm ? new (filmTools().Deck)(oSession, oPreview, sayError) : null
+if (oDeck) setDeck(oDeck)
 
 const oStage = useTemplateRef('stage')
 const bOriginal = ref(false)
@@ -62,7 +75,9 @@ function choose(sTool: ToolId): void {
   oDesk.tool = sTool
   oDesk.picking = null
   // Light and filters are for photos: with something else in hand, they go back to the photo that was
-  if ((sTool === 'adjust' || sTool === 'filters') && !takesLight(oSession.layer.value)) oSession.selected.value = sGround
+  if ((sTool === 'adjust' || sTool === 'filters') && !takesLight(oSession.layer.value)) oSession.selected.value = bFilm ? (slotAt(oSession.whole.value, oSession.time.value)?.piece.id ?? '') : sGround
+  oDeck?.stop()
+  Object.assign(oDesk.film, { view: '', tune: '' })
   // What is put right is a photo
   if (sTool === 'erase' && oSession.layer.value?.kind !== 'photo') oSession.selected.value = oSession.doc.value.layers.find(({ kind: sKind }) => sKind === 'photo')?.id ?? ''
   oDesk.layerView = 'list'
@@ -112,7 +127,7 @@ function playAll(): void {
   if (soundOf(oDoc)) oNew.ready()
   oPlayer.value = oNew
 }
-const bMoves = computed(() => movingIn(oSession.doc.value).some((oLayer) => !isOut(oSession.doc.value, oLayer)) && !oDesk.crop && !oDesk.cut && !oDesk.apart && !oDesk.picking && !bOriginal.value)
+const bMoves = computed(() => !bFilm && movingIn(oSession.doc.value).some((oLayer) => !isOut(oSession.doc.value, oLayer)) && !oDesk.crop && !oDesk.cut && !oDesk.apart && !oDesk.picking && !bOriginal.value)
 
 // ---- Stickers ----------------------------------------------------------------------------------
 
@@ -163,11 +178,12 @@ async function endCut(bApply: boolean): Promise<void> {
 
 function openExport(): void {
   oPlayer.value = null
+  oDeck?.stop()
   if (oDesk.crop) endCrop(true)
   bExport.value = true
 }
 
-const addPhotos = (aFiles: File[]): Promise<void> => meanwhile(opening(aFiles.length), oSession.during(bringPhotos(aFiles)))
+const addPhotos = (aFiles: File[]): Promise<void> => oDeck ? addOver(oSession, oDeck, aFiles) : meanwhile(opening(aFiles.length), oSession.during(bringPhotos(aFiles)))
 async function bringPhotos(aFiles: File[]): Promise<void> {
   for (const oFile of aFiles) {
     try {
@@ -187,7 +203,7 @@ async function bringPhotos(aFiles: File[]): Promise<void> {
 }
 function dropFiles(oEvent: DragEvent): void {
   bDropping.value = false
-  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter((oFile) => oFile.type.startsWith('image/'))
+  const aFiles = [...(oEvent.dataTransfer?.files ?? [])].filter((oFile) => oFile.type.startsWith('image/') || (bFilm && isClipFile(oFile)))
   if (aFiles.length) void addPhotos(aFiles)
 }
 
@@ -201,6 +217,7 @@ async function leave(): Promise<void> {
   if (bLeaving) return
   bLeaving = true
   if (oDesk.crop) endCrop(true)
+  oDeck?.stop()
   await endCut(true)
   // What was cut out and not put anywhere goes away with the tray
   await oSession.close()
@@ -221,6 +238,20 @@ function key(oEvent: KeyboardEvent): void {
     if (sKey === 'enter') run(() => endCrop(true))
     else if (sKey === 'escape') run(() => endCrop(false))
     return
+  }
+  if (oDeck && !bCommand && !oDesk.cut) {
+    const oTarget = oEvent.target as HTMLElement
+    if (sKey === ' ' && !oTarget.closest('button, input, label')) return run(() => oDeck.toggle())
+    const { value: oWhole } = oSession.whole
+    if (sKey === 's' && oLayer) {
+      const oHalves = splitAt(oWhole, oLayer.id, oSession.time.value)
+      if (oHalves) run(() => (oSession.editWhole(oHalves.doc, 'Separar'), (oSession.selected.value = oHalves.second)))
+      return
+    }
+    if ((sKey === 'delete' || sKey === 'backspace') && isPiece(oLayer) && oDesk.tool === 'film') {
+      if (piecesOf(oWhole).length > 1) run(() => (oSession.editWhole(removePiece(oWhole, oLayer.id), 'Eliminar'), oDeck.seek(oSession.time.value)))
+      return
+    }
   }
   if (oDesk.picking && sKey === 'escape') return run(() => (oDesk.picking = null))
   if (oDesk.cut && (sKey === 'enter' || sKey === 'escape')) return run(() => void endCut(sKey === 'enter'))
@@ -269,15 +300,17 @@ const keyUp = (oEvent: KeyboardEvent): void => {
   if (!(oEvent.target as HTMLElement).matches('textarea')) oSession.settle()
 }
 const hide = (): void => {
-  if (document.visibilityState === 'hidden') void oSession.flush()
+  if (document.visibilityState !== 'hidden') return
+  oDeck?.stop()
+  void oSession.flush()
 }
 const oWide = matchMedia('(min-width: 1000px)')
 const measure = (): void => {
   oDesk.wide = oWide.matches
   if (oDesk.wide && oDesk.tool === 'layers') oDesk.tool = 'adjust'
 }
+measure()
 onMounted(() => {
-  measure()
   oWide.addEventListener('change', measure)
   addEventListener('keydown', key)
   addEventListener('keyup', keyUp)
@@ -288,6 +321,7 @@ onMounted(() => {
   oSession.snap = () => (oPreview.value && !oPreview.value.loading ? oPreview.value.snap(420).toDataURL('image/jpeg', 0.75) : '')
 })
 onBeforeUnmount(() => {
+  oDeck?.close()
   oDesk.cut?.dispose()
   oSession.snap = null
   oWide.removeEventListener('change', measure)
@@ -301,7 +335,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="editor" :class="{ bare: !oDesk.open, writing: oDesk.writing }" :style="oRoom" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
+  <main class="editor" :class="{ bare: !oDesk.open, writing: oDesk.writing, filming: bFilm }" :style="oRoom" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
     <header>
       <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
       <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
@@ -313,7 +347,7 @@ onBeforeUnmount(() => {
 
     <p v-if="oSession.state.value === 'failed'" class="unsaved" role="alert">No se ha podido guardar. Puede que no quede sitio ({{ oSession.why.value }}). <button type="button" @click="oSession.save()">Reintentar</button></p>
 
-    <Stage :key="iLife" ref="stage" :original="bOriginal" @lost="iLife++">
+    <Stage :key="iLife" ref="stage" :original="bOriginal" :running="oDeck?.playing.value" @lost="iLife++" @pointerdown.capture="oDeck?.stop()">
       <CropStage v-if="oDesk.crop && oPreview" />
       <CutStage v-else-if="oDesk.cut" />
       <LayerStack v-else-if="oDesk.apart && oPreview" />
@@ -327,9 +361,18 @@ onBeforeUnmount(() => {
 
     <Writer />
 
+    <template v-if="oDeck">
+      <FilmBar v-show="!oDesk.writing || oDesk.wide" />
+      <Timeline v-if="oDesk.wide" class="long" />
+      <Timeline v-else-if="(!oDesk.open || oDesk.tool !== 'film') && !oDesk.writing && !oDesk.cut" slim class="slim" />
+    </template>
+
     <div v-show="oDesk.open && (!oDesk.writing || oDesk.wide)" class="panel">
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
       <CutPanel v-else-if="oDesk.cut" @done="endCut" />
+      <FilmPanel v-else-if="oDesk.tool === 'film'" @tool="choose" />
+      <TunePanel v-else-if="oDesk.tool === 'tunes'" />
+      <PagePanel v-else-if="oDesk.tool === 'page'" />
       <CollagePanel v-else-if="oDesk.tool === 'grid'" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
       <TextPanel v-else-if="oDesk.tool === 'text'" />
@@ -363,6 +406,8 @@ header { display: flex; align-items: center; gap: 2px; flex: none; height: 52px;
 .unsaved { flex: none; padding: 8px var(--edge); background: #5a1f1b; font-size: var(--t-small); }
 .unsaved button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .panel { flex: none; min-height: 132px; }
+/* With it, every tool is as high as the line of time on its own: what is being seen does not move */
+.slim { margin: 6px 0 18px; }
 .later { display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 172px; padding: 0 var(--edge); }
 .later h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-body); font-weight: 700; }
 .later p { max-width: 46ch; font-size: 0.9375rem; line-height: 1.4; color: var(--ink-soft); }
@@ -389,6 +434,14 @@ nav [aria-pressed='true'] span { font-weight: 700; }
   nav button { flex: none; height: 54px; }
   .stage { grid-area: 3 / 2; }
   .panel { grid-area: 3 / 3; min-height: 0; overflow-y: auto; }
+  /* What moves a film goes under it, and its line of time with the tools */
+  .filming { grid-template-rows: 46px auto auto minmax(0, 1fr) auto auto; }
+  .filming nav { grid-area: 3 / 1 / -1; }
+  .filming .stage { grid-area: 3 / 2 / 5; }
+  .filming .bar { grid-area: 5 / 2; }
+  .filming .slim { grid-area: 3 / 3; margin: 6px 0 12px; }
+  .filming .panel { grid-area: 4 / 3 / -1; }
+  .filming.bare .slim { grid-area: 6 / 2; margin: 0 0 8px; }
 }
 @media (min-width: 1000px) {
   .editor { display: grid; grid-template: auto auto minmax(0, 1fr) / 88px minmax(0, 1fr) 360px; }
@@ -405,6 +458,12 @@ nav [aria-pressed='true'] span { font-weight: 700; }
   .stage { grid-area: 3 / 2; }
   .panel { grid-area: 3 / 3; display: flex; flex-direction: column; gap: 16px; padding: 8px 20px 20px; border-left: 1px solid var(--line); overflow-y: auto; }
   .panel > * { flex: none; }
+  /* The line of time goes under what it is the time of, and is always there */
+  .filming { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+  .filming nav { grid-area: 3 / 1 / -1; }
+  .filming .bar { grid-area: 4 / 2; padding: 0 16px 0 10px; border-top: 1px solid var(--line); }
+  .filming .long { grid-area: 5 / 2; margin-bottom: 14px; }
+  .filming .panel { grid-area: 3 / 3 / -1; }
   .panel > * + * { border-top: 1px solid var(--line); padding-top: 8px; }
   .later { height: auto; min-height: 176px; padding: 0; justify-content: flex-start; padding-top: 12px; }
 }

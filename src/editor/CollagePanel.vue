@@ -89,7 +89,7 @@ function setKind(sTo: (typeof KINDS)[number]['id']): void {
   if (sTo === sKind.value) return
   if (sTo === 'none') return setBack(undefined)
   if (sTo === 'blend') return setBack({ kind: 'blend', colours: FADES[1], angle: 90 })
-  if (sTo === 'colour') return setBack({ kind: 'colour', colour: oBack && oBack.kind !== 'soft' ? colourOf(oBack) : '#ffffff' })
+  if (sTo === 'colour') return setBack({ kind: 'colour', colour: oBack && oBack.kind !== 'soft' && oBack.kind !== 'self' ? colourOf(oBack) : '#ffffff' })
   const sPicture = (photoAt(doc.value, oDesk.cell) ?? celled(doc.value)[0])?.picture
   if (sPicture) setBack({ kind: 'soft', picture: sPicture, blur: 55 })
 }

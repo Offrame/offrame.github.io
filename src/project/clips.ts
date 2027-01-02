@@ -22,23 +22,33 @@ function keepPieces(oFile: Blob, sOwner: string): { parts: string[]; kept: Promi
 }
 export interface FreshClip {
   picture: FreshPicture
+  w: number
+  h: number
   clip: Clip
   kept: Promise<void>
 }
-/** A large one takes a while to be got ready, and `onProgress` says how much is done. */
-export async function takeClip(oFile: File, sOwner: string, onProgress: (fDone: number) => void = () => {}): Promise<FreshClip> {
-  const { posterOf, readClip, shrinkClip, LARGE } = await import('../movie/clips')
+/** A large one takes a while to be got ready, and `onProgress` says how much is done. With `bWhole` it is kept as it is: on its own,
+    a phone can take one of 4K. */
+export async function takeClip(oFile: File, sOwner: string, onProgress: (fDone: number) => void = () => {}, bWhole = false): Promise<FreshClip> {
+  const { pictureAt, readClip, shrinkClip, LARGE, HUGE } = await import('../movie/clips')
   let oOwn: Blob = oFile
   let oFacts = await readClip(oOwn)
-  if (Math.min(oFacts.w, oFacts.h) > LARGE) {
+  if (Math.min(oFacts.w, oFacts.h) > (bWhole ? HUGE : LARGE)) {
     // Several of these at once are more than a phone can take, and in a cell nobody would see the difference
     oOwn = await shrinkClip(oFile, onProgress)
     oFacts = await readClip(oOwn)
   }
-  const oPoster = new File([await posterOf(oOwn)], 'video.jpg', { type: 'image/jpeg' })
+  const oPoster = new File([await pictureAt(oOwn)], 'video.jpg', { type: 'image/jpeg' })
   const oPicture = await takePhoto(oPoster, newId(), sOwner, false)
   const { parts: aParts, kept: oKept } = keepPieces(oOwn, sOwner)
-  return { picture: oPicture, clip: { parts: aParts, size: oOwn.size, type: oOwn.type || 'video/mp4', seconds: oFacts.seconds, sound: oFacts.sound }, kept: Promise.all([oPicture.kept, oKept]).then(() => {}) }
+  return { picture: oPicture, w: oFacts.w, h: oFacts.h, clip: { parts: aParts, size: oOwn.size, type: oOwn.type || 'video/mp4', seconds: oFacts.seconds, sound: oFacts.sound, rate: oFacts.rate }, kept: Promise.all([oPicture.kept, oKept]).then(() => {}) }
+}
+/** A video that the app has made, such as one that goes backwards. */
+export async function keepClip(oMade: Blob, sOwner: string): Promise<{ clip: Clip; kept: Promise<void> }> {
+  const { readClip } = await import('../movie/clips')
+  const { seconds: fSeconds, sound: bSound, rate: iRate } = await readClip(oMade)
+  const { parts: aParts, kept: oKept } = keepPieces(oMade, sOwner)
+  return { clip: { parts: aParts, size: oMade.size, type: 'video/mp4', seconds: fSeconds, sound: bSound, rate: iRate }, kept: oKept }
 }
 /** Only what is heard of a video. */
 export async function takeSound(oFile: File, sOwner: string): Promise<{ clip: Clip; kept: Promise<void> }> {
