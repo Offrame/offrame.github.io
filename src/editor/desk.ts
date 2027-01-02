@@ -14,6 +14,8 @@ import { isMoving, movingIn, type AdjustLayer, type Doc, type DrawLayer, type Fi
 import type { Session } from '../project/session'
 import type { Stretch } from '../text/spans'
 import type { Deck } from '../film/deck'
+import type { Following } from '../film/following'
+import type { Listened } from '../film/listen'
 import { isPiece } from '../film/strip'
 import type { Preview } from './preview'
 
@@ -128,13 +130,22 @@ export interface Trimmed {
 }
 
 /** What is open of the piece in hand, if anything. */
-export type FilmView = '' | 'speed' | 'volume' | 'join' | 'frame' | 'steady' | 'better'
+export type FilmView = '' | 'speed' | 'volume' | 'join' | 'frame' | 'steady' | 'better' | 'figure'
 export interface FilmDesk {
   view: FilmView
   /** The piece whose change with the one before is being chosen. */
   join: string
   /** The sound in hand, when it is not one of the videos. */
   tune: string
+  /** What something is going to be followed for. */
+  purpose: 'alone' | 'near'
+}
+/** The subtitles that are made on their own. */
+export interface CueDesk {
+  open: boolean
+  /** What was heard the last time, for sharing it out again among more people or fewer. */
+  heard: Raw<Listened> | null
+  people: number
 }
 export type LayerView = 'list' | 'blend' | 'place' | 'mask'
 export interface Desk {
@@ -145,6 +156,7 @@ export interface Desk {
   group: number
   dials: Record<string, string>
   film: FilmDesk
+  cues: CueDesk
   layerView: LayerView
   textView: TextView
   /** The words in hand. None are all of them. */
@@ -162,6 +174,8 @@ export interface Desk {
   joining: boolean
   /** What is being cut out of a photo, while it is. */
   cut: Raw<Cutting> | null
+  /** What is being pointed at in a video, and then followed. */
+  follow: Raw<Following> | null
   /** What has been cut out since the project was opened, to put it again. It goes away when the project is closed. */
   tray: Trimmed[]
   /** What the next sticker will have around it. */
@@ -191,7 +205,7 @@ export const setDeck = (oDeck: Deck): void => provide(DECK, oDeck)
 export const useDeck = (): Deck => inject(DECK)!
 
 export function setDesk(oSession: Session): { desk: Desk; preview: ShallowRef<Preview | null> } {
-  const oDesk = reactive<Desk>({ tool: oSession.whole.value.film ? 'film' : oSession.doc.value.grid ? 'grid' : 'adjust', film: { view: '', join: '', tune: '' }, gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, unfolded: '', gather: null, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
+  const oDesk = reactive<Desk>({ tool: oSession.whole.value.film ? 'film' : oSession.doc.value.grid ? 'grid' : 'adjust', film: { view: '', join: '', tune: '', purpose: 'near' }, cues: { open: false, heard: null, people: 1 }, gridView: 'layout', cell: '', joining: false, open: true, group: 0, dials: {}, layerView: 'list', textView: 'styles', words: [], writing: false, write: null, picking: null, ink: { view: 'brush', brush: 'pen', shape: 'arrow', colour: '#ff4fa8', opacity: 100, filled: false, sizes: { brush: 10, shape: 7, cover: 46, rub: 40 }, cover: 'mosaic', covers: { mosaic: 35, blur: 45, solid: 50 }, coverColour: '#000000', way: 'brush', fresh: false }, erase: { way: 'fill', size: 40, soft: 50, origin: null, away: null, busy: false, last: null }, cut: null, follow: null, tray: [], dress: DRESSES[1].dress, adjustView: 'dials', line: 'all', crop: null, apart: false, unfolded: '', gather: null, wide: false, brush: { kind: 'hide', size: 48, soft: 50, veil: false } })
   const oPreview = shallowRef<Preview | null>(null)
   provide(SESSION, oSession)
   provide(DESK, oDesk)
@@ -204,7 +218,7 @@ export const usePreview = (): ShallowRef<Preview | null> => inject(PREVIEW)!
 
 const hasLayers = (oDesk: Desk): boolean => oDesk.wide || oDesk.tool === 'layers'
 const hasText = (oDesk: Desk, oLayer?: Layer): boolean => oDesk.tool === 'text' && oLayer?.kind === 'text'
-const isFree = (oDesk: Desk): boolean => oDesk.open && !oDesk.apart && !oDesk.crop && !oDesk.cut && !oDesk.picking
+const isFree = (oDesk: Desk): boolean => oDesk.open && !oDesk.apart && !oDesk.crop && !oDesk.cut && !oDesk.follow && !oDesk.picking
 /** One finger draws. */
 export const isDrawing = (oDesk: Desk): boolean => isFree(oDesk) && oDesk.tool === 'draw'
 /** And it takes things away from the photo, or copies them. */

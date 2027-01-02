@@ -11,7 +11,7 @@ import { once, say } from '../ui/notice'
 import { MEDIA_TYPES } from '../ui/picking'
 import Ruler from '../ui/Ruler.vue'
 import { useDeck, useDesk, useSession, type ToolId } from './desk'
-import { addOver, addPieces, holdNow, holdSteady, makeBetter, swapFor, turnRound } from './filming'
+import { addOver, addPieces, holdNow, holdSteady, makeBetter, startFollow, swapFor, turnRound } from './filming'
 import { filesOf } from './sharing'
 import Timeline from './Timeline.vue'
 
@@ -98,7 +98,7 @@ const aActs = computed<Act[]>(() => {
   return [
     ...(isOver(oOne) ? [] : aNew), oSplit, ...(bSounds.value ? [oVolume] : []), ...(oClip ? [{ name: 'Velocidad', icon: 'speed' as IconName, act: open('speed') }] : []),
     ...(isPiece(oOne) ? [{ name: 'Capturar', icon: 'camera' as IconName, act: () => void holdNow(oSession, oDeck) }] : []), { name: 'Encuadre', icon: 'frame', act: open('frame') },
-    ...(oClip ? [{ name: 'Mejorar', icon: 'better' as IconName, act: () => void better(oOne.id) }, { name: 'Estabilizar', icon: 'shake' as IconName, act: () => void steady(oOne.id) }] : []),
+    ...(oClip ? [{ name: 'Seguir', icon: 'follow' as IconName, act: () => void startFollow(oSession, oDesk, oDeck, oOne.id, 'near') }, { name: 'Quitar fondo', icon: 'figure' as IconName, act: () => void startFollow(oSession, oDesk, oDeck, oOne.id, 'alone') }, { name: 'Mejorar', icon: 'better' as IconName, act: () => void better(oOne.id) }, { name: 'Estabilizar', icon: 'shake' as IconName, act: () => void steady(oOne.id) }] : []),
     ...(oClip ? [{ name: oAhead ? 'Del derecho' : 'Al revés', icon: 'rewind' as IconName, act: () => void turnRound(oSession, oDeck, oOne.id) }] : []),
     { name: 'Cambiar', icon: 'swap', files: (aFiles) => void swapFor(oSession, oOne.id, aFiles) }, ...aEnd, ...(isOver(oOne) ? aNew : []),
   ]
@@ -111,7 +111,7 @@ function close(): void {
 watch([oLayer, oTune], ([oNow, oSound], [oWas, oHad]) => {
   const { view: sView } = oDesk.film
   if (sView === 'join' || (oNow?.id === oWas?.id && oSound?.id === oHad?.id)) return
-  if ((sView === 'volume' && !bSounds.value) || (['speed', 'steady', 'better'].includes(sView) && (!oTaken.value?.clip || sView !== 'speed')) || (sView === 'frame' && !oTaken.value)) close()
+  if ((sView === 'volume' && !bSounds.value) || (['speed', 'steady', 'better', 'figure'].includes(sView) && (!oTaken.value?.clip || sView !== 'speed')) || (sView === 'frame' && !oTaken.value)) close()
 })
 
 // ---- How fast ----------------------------------------------------------------------------------
@@ -161,6 +161,14 @@ function worsen(): void {
   if (oOne) oSession.editWhole(changeLayer(whole.value, oOne.id, { recipe: { ...oOne.recipe, fix: 0, sharpen: 0 }, take: { ...oOne.take, calm: undefined } }), 'Sin mejorar')
   close()
 }
+
+// ---- What has been followed in it --------------------------------------------------------------
+
+const oFigure = computed(() => oTaken.value?.figure)
+function setFigure(oChange: { alone?: boolean; near?: number }, sLabel: string, sJoin = ''): void {
+  if (oTaken.value && oFigure.value) oSession.editWhole(changeLayer(whole.value, oTaken.value.id, { figure: { ...oFigure.value, ...oChange } }), sLabel, sJoin && `${sJoin} ${oTaken.value.id}`)
+}
+const pointAgain = (): void => oTaken.value && void startFollow(oSession, oDesk, oDeck, oTaken.value.id, oFigure.value?.alone ? 'alone' : 'near', true)
 
 // ---- From one to the next ----------------------------------------------------------------------
 
@@ -224,7 +232,7 @@ watch(() => oDesk.film.view, (sView) => sView === 'frame' && once('frame', 'Muev
 
     <template v-else>
       <Timeline v-if="!oDesk.wide" slim />
-      <div class="head"><h2>{{ { speed: 'Velocidad', volume: 'Volumen', join: 'Cambio entre piezas', frame: 'Encuadre', steady: 'Estabilizar', better: 'Mejorar' }[oDesk.film.view] }}</h2><button v-if="oDesk.film.view === 'steady'" type="button" @click="unsteady">Quitar</button><button v-if="oDesk.film.view === 'better'" type="button" @click="worsen">Quitar</button><button v-if="oDesk.film.view === 'join' && piecesOf(whole).length > 2" type="button" @click="joinEvery">{{ oJoin ? 'En todas' : 'Quitar todos' }}</button><button type="button" class="done" @click="close">Listo</button></div>
+      <div class="head"><h2>{{ { speed: 'Velocidad', volume: 'Volumen', join: 'Cambio entre piezas', frame: 'Encuadre', steady: 'Estabilizar', better: 'Mejorar', figure: 'Lo que se sigue' }[oDesk.film.view] }}</h2><button v-if="oDesk.film.view === 'figure'" type="button" @click="pointAgain">Elegir otra cosa</button><button v-if="oDesk.film.view === 'steady'" type="button" @click="unsteady">Quitar</button><button v-if="oDesk.film.view === 'better'" type="button" @click="worsen">Quitar</button><button v-if="oDesk.film.view === 'join' && piecesOf(whole).length > 2" type="button" @click="joinEvery">{{ oJoin ? 'En todas' : 'Quitar todos' }}</button><button type="button" class="done" @click="close">Listo</button></div>
 
       <template v-if="oDesk.film.view === 'speed' && oTaken">
         <div class="line"><Ruler label="Velocidad" :value="Math.round(Math.log10(fSpeed) * 100)" @change="setSpeed(10 ** ($event / 100))" @done="oSession.settle()" /><b class="wide">{{ plainNumber(fSpeed) }}×</b></div>
@@ -241,6 +249,15 @@ watch(() => oDesk.film.view, (sView) => sView === 'frame' && once('frame', 'Muev
         <div class="line"><span>Luz y color</span><Ruler label="Luz y color" :value="oTaken.recipe.fix" :min="0" :max="100" @change="setBetter({ fix: $event })" @done="oSession.settle()" /><b>{{ oTaken.recipe.fix }}</b></div>
         <div class="line"><span>Nitidez</span><Ruler label="Nitidez" :value="oTaken.recipe.sharpen" :min="0" :max="100" @change="setBetter({ sharpen: $event })" @done="oSession.settle()" /><b>{{ oTaken.recipe.sharpen }}</b></div>
         <div class="line"><span>Quitar ruido</span><Ruler label="Quitar ruido" :value="oTaken.take.calm ?? 0" :min="0" :max="100" @change="setBetter({ calm: $event })" @done="oSession.settle()" /><b>{{ oTaken.take.calm ?? 0 }}</b></div>
+      </template>
+
+      <template v-else-if="oDesk.film.view === 'figure' && oFigure">
+        <div class="strip chips">
+          <button type="button" class="chip" :aria-pressed="oFigure.near !== undefined" @click="setFigure({ near: oFigure.near === undefined ? 60 : undefined }, oFigure.near === undefined ? 'Seguir' : 'Sin seguir')">Seguirlo</button>
+          <button type="button" class="chip" :aria-pressed="!!oFigure.alone" @click="setFigure({ alone: !oFigure.alone }, oFigure.alone ? 'Con su fondo' : 'Quitar el fondo')">Quitar el fondo</button>
+        </div>
+        <div v-if="oFigure.near !== undefined" class="line"><span>Acercar</span><Ruler label="Acercar" :value="oFigure.near" :min="0" :max="100" @change="setFigure({ near: $event }, 'Acercar', 'near')" @done="oSession.settle()" /><b>{{ oFigure.near }}</b></div>
+        <p v-if="oFigure.alone && !oTaken?.span" class="hint">Detrás se ve el fondo que elijas en Formato.</p>
       </template>
 
       <template v-else-if="oDesk.film.view === 'volume' && oLoud">

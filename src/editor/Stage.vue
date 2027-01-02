@@ -78,7 +78,11 @@ const fLayerWide = computed(() => (layer.value?.kind === 'photo' ? layer.value.p
 const aSides = computed(() => {
   const [oA, oB, oC, oD] = aCorners.value
   if (!oA || oFramed.value?.kind !== 'text' || oFramed.value.locked || oFramed.value.text.style.bend) return []
-  return [{ side: -1, x: (oA.x + oD.x) / 2, y: (oA.y + oD.y) / 2 }, { side: 1, x: (oB.x + oC.x) / 2, y: (oB.y + oC.y) / 2 }]
+  const [fWide, fHigh] = [Math.hypot(oB.x - oA.x, oB.y - oA.y), Math.hypot(oD.x - oA.x, oD.y - oA.y)]
+  // On a small one, such as a subtitle, they would be over its letters and over the corners
+  const fOut = fHigh < 60 && fWide ? 13 / fWide : 0
+  const [fX, fY] = [(oB.x - oA.x) * fOut, (oB.y - oA.y) * fOut]
+  return [{ side: -1, x: (oA.x + oD.x) / 2 - fX, y: (oA.y + oD.y) / 2 - fY }, { side: 1, x: (oB.x + oC.x) / 2 + fX, y: (oB.y + oC.y) / 2 + fY }]
 })
 
 // ---- Camera ------------------------------------------------------------------------------------

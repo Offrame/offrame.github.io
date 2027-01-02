@@ -118,6 +118,41 @@ with sync_playwright() as p:
     for sPrivate in ('voz', 'pelota', '.mp4', 'probando', 'editor', 'hola'):
         assert not re.search(rf'\b{re.escape(sPrivate)}\b', sReport.lower()), f'The report gives away: {sPrivate}'
     print('What is pasted in the chat does not give anything away')
+
+    # And in a film: what is said is written over it, and what is changed in one is changed in all of them
+    oPage.reload()
+    oPage.get_by_label('Vídeo: elegir vídeos y fotos').set_input_files([VOICE, VOICE])
+    expect(oPage.get_by_role('region', name='Montaje')).to_be_visible(timeout=60_000)
+    oTools = oPage.get_by_role('navigation', name='Herramientas')
+    oTools.get_by_role('button', name='Texto').click()
+    oPage.get_by_role('button', name='Subtítulos').click()
+    oPage.get_by_role('radio', name='Preciso').click()
+    oPage.get_by_role('button', name='Un color por voz').click()
+    oPage.get_by_role('button', name='Crear subtítulos').click()
+    expect(oPage.get_by_role('button', name='Quitar todos')).to_be_visible(timeout=SLOW)
+    oPage.wait_for_timeout(500)
+    shoot('subtitulos')
+    oPage.get_by_role('button', name='Resaltar cada palabra').click()
+    oPage.wait_for_timeout(1500)
+    oPage.get_by_role('button', name='Listo').click()
+    oPage.get_by_role('button', name='Estilo Nota').click()
+    oPage.wait_for_timeout(500)
+    oTools.get_by_role('button', name='Montaje').click()
+    aSaid = [o.inner_text() for o in oPage.locator('.time li button').all() if 'encima' in o.inner_text()]
+    sAll = ' '.join(aSaid).lower()
+    assert len(aSaid) >= 2 and sAll.count('editor') == 2, aSaid
+    # The second time that it is said, in the other piece, it has the look that was given to the first one: black over white
+    oPage.get_by_label('Momento del vídeo').first.fill('8')
+    oPage.wait_for_timeout(1500)
+    oOther = oPage.locator('.time li button').filter(has_text='encima').last
+    oOther.evaluate('(o) => o.click()')
+    oPage.wait_for_timeout(800)
+    shoot('subtitulos-todos')
+    oTools.get_by_role('button', name='Texto').click()
+    oPage.get_by_role('tab', name='Fondo').click()
+    oPage.wait_for_timeout(300)
+    assert not [oFrame for oFrame in oPage.frames if oFrame != oPage.main_frame], 'The room is still open'
+    print('It writes the subtitles of a film:', aSaid)
     assert not aWrong, aWrong
     oContext.close()
     oFolder.cleanup()

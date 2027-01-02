@@ -423,6 +423,39 @@ void main() {
   oColor = vec4(mix(even, texture(uPast, vAt).rgb, keep), 1.0);
 }`
 
+/* Only what has been followed is left. Its shape comes much smaller than the frame: each point takes it from the ones around it that are
+   of its own colour, and so the edge goes along the edge of the thing. */
+export const CUT = `#version 300 es
+precision highp float;
+in vec2 vAt;
+out vec4 oColor;
+uniform sampler2D uLayer;
+uniform sampler2D uShape;
+uniform vec4 uMove;
+uniform float uRatio;
+const float FAR = 1.0 / 128.0;
+void main() {
+  vec3 c = texture(uLayer, vAt).rgb;
+  vec2 q = (vAt - 0.5) * vec2(1.0, 1.0 / uRatio);
+  q = vec2(uMove.x * q.x + uMove.y * q.y, uMove.x * q.y - uMove.y * q.x) + uMove.zw;
+  vec2 at = q * vec2(1.0, uRatio) + 0.5;
+  float large = dot(uMove.xy, uMove.xy);
+  float sum = 0.0, all = 0.0;
+  for (int y = -3; y <= 3; y++)
+    for (int x = -3; x <= 3; x++) {
+      vec2 away = vec2(x, y) * FAR * 0.8;
+      vec2 wide = away * vec2(1.0, 1.0 / uRatio);
+      // The same point, as it is seen
+      vec2 seen = vec2(uMove.x * wide.x - uMove.y * wide.y, uMove.y * wide.x + uMove.x * wide.y) / large;
+      vec3 d = texture(uLayer, vAt + seen * vec2(1.0, uRatio)).rgb - c;
+      float w = exp(-dot(d, d) / 0.02 - float(x * x + y * y) / 7.0);
+      sum += texture(uShape, at + away).r * w;
+      all += w;
+    }
+  float a = smoothstep(0.42, 0.76, sum / all);
+  oColor = vec4(c * a, a);
+}`
+
 // ---- What surrounds each point -------------------------------------------------------------------
 /* A guided filter: it tells the light of each zone from the detail in it without spilling over the edges,
    which is what leaves bright rims around things in cheap adjustments. It is worked out on a small copy. */

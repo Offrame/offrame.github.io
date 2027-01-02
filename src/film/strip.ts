@@ -2,6 +2,7 @@
    about the screen nor about videos: it goes from one document to another, as everything that can be undone. */
 
 import { coverOf, resized, wholeOf } from '../collage/collage'
+import { later, sung } from './cues'
 import { shakeBack } from './steady'
 import { aspectOf, CENTRED, findLayer, freeName, newId, photoLayer, type Clip, type Doc, type Film, type Join, type Layer, type PhotoLayer, type Place, type Pose, type Span, type Take, type Tune } from '../project/model'
 
@@ -91,12 +92,13 @@ export function posed<T extends Layer>(oLayer: T, fLocal: number): T {
   return (oWas.place && oNext.place ? { ...oLayer, ...oOwn, place: placeBetween(oWas.place, oNext.place, fShare) } : { ...oLayer, ...oOwn }) as T
 }
 /** What there is at an instant, as a document of its own: whatever edits it does not have to know that there is time. */
-export function seenAt(oWhole: Doc, fTime: number): Doc {
+/** With `bSung`, the word that is being said is in its own colour: for seeing it, not for changing it. */
+export function seenAt(oWhole: Doc, fTime: number, bSung = false): Doc {
   if (!oWhole.film) return oWhole
   const aIn = slotsOf(oWhole).filter((oSlot) => isIn(oSlot, fTime))
   const aLayers = oWhole.layers.flatMap((oLayer) => {
     const oSpan = spanOf(oWhole, oLayer)
-    return isIn(oSpan, fTime) ? [posed(oLayer, fTime - oSpan.from)] : []
+    return isIn(oSpan, fTime) ? [posed(bSung ? sung(oLayer, fTime - oSpan.from) : oLayer, fTime - oSpan.from)] : []
   })
   const oIs = aIn[1]
   const oNow: Film['now'] = oIs && { was: aIn[0].piece.id, is: oIs.piece.id, kind: oIs.piece.take.join!.kind, share: Math.max(0, Math.min(1, (fTime - oIs.from + STEP / 2) / oIs.shared)) }
@@ -291,6 +293,7 @@ export function splitAt(oDoc: Doc, sId: string, fTime: number): { doc: Doc; seco
   if (oLayer.span) {
     oFirst.span = { from: oSpan.from, to: onGrid(fTime) }
     oSecond.span = { from: onGrid(fTime), to: oLayer.span.to }
+    Object.assign(oSecond, later(oLayer, fLocal))
   }
   if (oLayer.kind === 'photo' && oLayer.take) {
     const { join: _, fadeIn: _in, ...oRest } = oLayer.take
@@ -330,7 +333,7 @@ export function trim(oDoc: Doc, sId: string, sEdge: 'start' | 'end', fLong: numb
   const fEnd = filmSeconds(oDoc)
   if (sEdge === 'end') return change(oDoc, sId, (oOne) => ({ ...oOne, span: { from: oSpan.from, to: onGrid(Math.min(fEnd, oSpan.from + fWanted)) } }))
   const fFrom = onGrid(Math.max(0, oSpan.to - fWanted))
-  return change(oDoc, sId, (oOne) => ({ ...oOne, span: { from: fFrom, to: oSpan.to }, ...shifted(oOne.poses, oSpan.from - fFrom) }))
+  return change(oDoc, sId, (oOne) => ({ ...oOne, span: { from: fFrom, to: oSpan.to }, ...shifted(oOne.poses, oSpan.from - fFrom), ...later(oOne, fFrom - oSpan.from) }) as Layer)
 }
 const settle = (oWas: Doc, oIs: Doc, bCarry: boolean): Doc => (bCarry ? carry(oWas, oIs) : oIs)
 export const moveOver = (oDoc: Doc, sId: string, fFrom: number): Doc => {
@@ -391,23 +394,23 @@ export const turnBack = (oDoc: Doc, sId: string, oBack: Clip): Doc =>
   change(oDoc, sId, (oLayer) => {
     if (oLayer.kind !== 'photo' || !oLayer.take || !oLayer.clip) return oLayer
     const { from: fFrom, to: fTo } = oLayer.take
-    const { shake: oShake, ...oRest } = oLayer
+    const { shake: oShake, figure: oFigure, ...oRest } = oLayer
     const oMoved = oShake && { shake: shakeBack(oShake, fFrom, fTo, 1 / Math.min(MOST_BACK, oLayer.clip.rate || RATE)) }
-    return { ...oRest, ...oMoved, clip: oBack, ahead: { clip: oLayer.clip, to: fTo, ...(oShake && { shake: oShake }) }, take: { ...oLayer.take, from: 0, to: Math.min(oBack.seconds, Number((fTo - fFrom).toFixed(4))) } }
+    return { ...oRest, ...oMoved, clip: oBack, ahead: { clip: oLayer.clip, to: fTo, ...(oShake && { shake: oShake }), ...(oFigure && { figure: oFigure }) }, take: { ...oLayer.take, from: 0, to: Math.min(oBack.seconds, Number((fTo - fFrom).toFixed(4))) } }
   })
 /** As it was recorded. */
 export const turnAhead = (oDoc: Doc, sId: string): Doc =>
   change(oDoc, sId, (oLayer) => {
     if (oLayer.kind !== 'photo' || !oLayer.take || !oLayer.ahead) return oLayer
-    const { ahead: { clip: oClip, to: fStart, shake: oShake }, shake: _shake, ...oRest } = oLayer
+    const { ahead: { clip: oClip, to: fStart, shake: oShake, figure: oFigure }, shake: _shake, figure: _figure, ...oRest } = oLayer
     const { from: fFrom, to: fTo } = oLayer.take
-    return { ...oRest, ...(oShake && { shake: oShake }), clip: oClip, take: { ...oLayer.take, from: Number(Math.max(0, fStart - fTo).toFixed(4)), to: Number((fStart - fFrom).toFixed(4)) } }
+    return { ...oRest, ...(oShake && { shake: oShake }), ...(oFigure && { figure: oFigure }), clip: oClip, take: { ...oLayer.take, from: Number(Math.max(0, fStart - fTo).toFixed(4)), to: Number((fStart - fFrom).toFixed(4)) } }
   })
 /** Another video, or a photo, in the place of one. It is seen for as long, if there is so much of it. */
 export const swapPiece = (oDoc: Doc, sId: string, oBrought: Brought): Doc => {
   const oWas = findLayer(oDoc, sId)
   if (oWas?.kind !== 'photo' || !oWas.take) return oDoc
-  const { clip: _clip, ahead: _ahead, shake: _shake, ...oRest } = oWas
+  const { clip: _clip, ahead: _ahead, shake: _shake, figure: _figure, ...oRest } = oWas
   const fAspect = aspectOf(oDoc)
   const sFitting = isPiece(oWas) ? fittingOf(oWas, fAspect) : 'free'
   const oNew: Piece = { ...oRest, take: oWas.take, picture: oBrought.picture, ratio: oBrought.ratio, ...(oBrought.clip && { clip: oBrought.clip }) }
@@ -421,7 +424,7 @@ export const swapPiece = (oDoc: Doc, sId: string, oBrought: Brought): Doc => {
 export function holdAt(oDoc: Doc, sId: string, fTime: number, oStill: Brought): { doc: Doc; still: string } {
   const oPiece = piecesOf(oDoc).find(({ id: sOne }) => sOne === sId)!
   const { join: _, fadeIn: _in, fadeOut: _out, steady: _steady, calm: _calm, ...oTake } = oPiece.take
-  const { clip: _clip, ahead: _ahead, shake: _shake, poses: _poses, ...oLooks } = posed(oPiece, fTime - spanOf(oDoc, oPiece).from)
+  const { clip: _clip, ahead: _ahead, shake: _shake, figure: _figure, poses: _poses, ...oLooks } = posed(oPiece, fTime - spanOf(oDoc, oPiece).from)
   const oNew: Piece = { ...oLooks, id: newId(), name: freeName(oDoc, 'Foto'), picture: oStill.picture, ratio: oStill.ratio, take: { ...oTake, from: 0, to: STILL_SECONDS, speed: 1 } }
   const oHalves = splitAt(oDoc, sId, fTime)
   // Right at one of its ends there are no halves

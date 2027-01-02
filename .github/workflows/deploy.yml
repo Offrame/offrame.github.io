@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        what: [privacy.py, versions.py, access.py, engine.py, journey.py src/assets/menu/cumbre.webp, collage.py, movie.py, film.py, ai.py]
+        what: [privacy.py, versions.py, access.py, engine.py, journey.py src/assets/menu/cumbre.webp, collage.py, movie.py, film.py, follow.py, ai.py]
     name: ${{ matrix.what }}
     steps:
       - uses: actions/checkout@v7

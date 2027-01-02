@@ -9,6 +9,7 @@ import { maskSheet, paintStroke } from '../engine/mask'
 import { intoLayer, overlap, PLAIN, seenThrough, WHOLE, type Box } from '../engine/recipe'
 import { reachAround, Renderer, type Around, type Drawn, type Reel } from '../engine/renderer'
 import { scanOf, SILENT } from '../engine/tone'
+import { SHAPE } from '../film/shape'
 import { mendOf } from '../film/mend'
 import { aspectOf, faceOf, lookOf, masksPage, picturesIn, sheetRatio, toneOfLayer, type Back, type Doc, type Layer, type Mask, type DrawLayer, type PhotoLayer, type StickerLayer, type Stroke, type TextLayer } from '../project/model'
 import { drawFixed, paintPass, type OpenFix, type Pass } from '../fill/patch'
@@ -219,7 +220,7 @@ export class Preview {
     return !!this.doc.film && oLayer.kind === 'photo' && !!oLayer.clip
   }
   /** What a video shows from now on. */
-  film(oLayer: Layer, oFrame: VideoSample): void {
+  film(oLayer: Layer, oFrame: VideoSample, oShape?: VideoSample): void {
     if (this.bGone || oLayer.kind !== 'photo' || !oLayer.clip) return
     const fReach = reachAround(lookOf(oLayer, aspectOf(this.doc)))
     const [sClip] = oLayer.clip.parts
@@ -234,7 +235,7 @@ export class Preview {
     oHeld ??= { clip: sClip, reel: this.oRenderer.reel(Math.max(2, Math.round(oFrame.displayWidth * fScale)), Math.max(2, Math.round(oFrame.displayHeight * fScale)), fReach > 0, this.oRaw) }
     this.mReels.delete(oLayer.id)
     this.mReels.set(oLayer.id, oHeld)
-    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach, this.original ? undefined : mendOf(oLayer, oFrame.timestamp))
+    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach, this.original ? undefined : { ...mendOf(oLayer, oFrame.timestamp, aspectOf(this.doc)), shape: oShape?.toCanvasImageSource() as TexImageSource | undefined })
     this.iFilmed++
     if (bNew) this.tell.ready()
   }
@@ -244,7 +245,7 @@ export class Preview {
     this.doc = asSeen(oSeen)
     for (const oLayer of this.doc.layers) {
       const oFrame = mFrames.get(oLayer.id)
-      if (oFrame) this.film(oLayer, oFrame)
+      if (oFrame) this.film(oLayer, oFrame, mFrames.get(oLayer.id + SHAPE))
       else if (oLayer.kind === 'photo' && !this.isFilmed(oLayer)) void this.load(oLayer)
     }
     this.paint()

@@ -145,8 +145,22 @@ export interface PhotoLayer extends LayerBase {
   /** In a film, the part of it that is used. Without a span of its own, it is one of the pieces that go one after another. */
   take?: Take
   /** The same video as it was recorded, when what is seen is it going backwards, and the second of it at which the other one begins. */
-  ahead?: { clip: Clip; to: number; shake?: Shake }
+  ahead?: { clip: Clip; to: number; shake?: Shake; figure?: Figure }
   shake?: Shake
+  /** What has been followed in it. */
+  figure?: Figure
+}
+/** Something that has been followed in a video, from one second of it on. */
+export interface Figure {
+  /** Its shape at each instant: white where it is, and black around it. */
+  clip: Clip
+  from: number
+  /** Where it is, thirty times a second: see `figure.ts`. */
+  track: number[]
+  /** What is around it is taken away. */
+  alone?: boolean
+  /** The camera goes after it, and how near it gets: from 0 to 100. Without it, it does not. */
+  near?: number
 }
 /** A video or a sound, kept in pieces so that it never has to be whole in memory. */
 export interface Clip {
@@ -200,6 +214,18 @@ export interface TextLayer extends LayerBase {
   /** What sticks out of the frame, sideways and up and down, in ems. */
   margin: { x: number; y: number }
   place: Place
+  cue?: Cue
+}
+/** It is one of the subtitles of a film. Those of a set look alike. */
+export interface Cue {
+  /** The set. */
+  id: string
+  /** Whose voice it is. */
+  who?: number
+  /** When each word is said, in seconds from when it begins to be seen. */
+  beats: [number, number][]
+  /** The colour of the word that is being said, if it has one of its own. */
+  lit?: string
 }
 /** What is drawn by hand. Its frame is as large as what there is in it, in the units of the drawing. */
 export interface DrawLayer extends LayerBase {
@@ -370,7 +396,7 @@ export function freeName(oDoc: Doc, sBase: string): string {
 }
 /** The photo that fills the letters of a text, for each of its looks. */
 const fillsOf = ({ style: oStyle, spans: aSpans }: TextBody): string[] => [oStyle.fill, ...aSpans.flatMap(({ own: oOwn }) => oOwn.fill ?? [])].flatMap((oFill) => (oFill.kind === 'picture' ? [oFill.picture] : []))
-export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture), ...(oLayer.clip?.parts ?? []), ...(oLayer.ahead?.clip.parts ?? [])] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
+export const picturesIn = (oLayer: Layer): string[] => (oLayer.kind === 'photo' ? [oLayer.picture, ...(oLayer.fixes ?? []).map((oFix) => oFix.picture), ...(oLayer.clip?.parts ?? []), ...(oLayer.ahead?.clip.parts ?? []), ...(oLayer.figure?.clip.parts ?? []), ...(oLayer.ahead?.figure?.clip.parts ?? [])] : oLayer.kind === 'sticker' ? [oLayer.picture, oLayer.cut] : oLayer.kind === 'text' ? fillsOf(oLayer.text) : [])
 /** What a photo looks like: the same one with something put right in it is another. */
 export const faceOf = ({ picture: sPicture, fixes: aFixes = [] }: PhotoLayer): string => [sPicture, ...aFixes.map((oFix) => oFix.picture)].join('+')
 export const picturesOf = (aDocs: Doc[]): Set<string> => new Set(aDocs.flatMap((oDoc) => [...oDoc.layers.flatMap(picturesIn), ...(oDoc.back?.kind === 'soft' ? [oDoc.back.picture] : []), ...(oDoc.sound?.kind === 'file' ? oDoc.sound.clip.parts : []), ...(oDoc.film?.tunes.flatMap(({ clip: oClip }) => oClip.parts) ?? [])]))
@@ -383,7 +409,9 @@ export const renameShared = <T extends Pick<Doc, 'back' | 'sound' | 'film'>>(oDo
 })
 /** The same layer with other names for its pictures. */
 export function renamePictures(oLayer: Layer, rename: (sPicture: string) => string): Layer {
-  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.clip && { clip: { ...oLayer.clip, parts: oLayer.clip.parts.map(rename) } }), ...(oLayer.ahead && { ahead: { ...oLayer.ahead, clip: { ...oLayer.ahead.clip, parts: oLayer.ahead.clip.parts.map(rename) } } }), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
+  const renamedClip = (oClip: Clip): Clip => ({ ...oClip, parts: oClip.parts.map(rename) })
+  const renamedFigure = (oFigure?: Figure) => oFigure && { figure: { ...oFigure, clip: renamedClip(oFigure.clip) } }
+  if (oLayer.kind === 'photo') return { ...oLayer, picture: rename(oLayer.picture), ...(oLayer.clip && { clip: renamedClip(oLayer.clip) }), ...renamedFigure(oLayer.figure), ...(oLayer.ahead && { ahead: { ...oLayer.ahead, clip: renamedClip(oLayer.ahead.clip), ...renamedFigure(oLayer.ahead.figure) } }), ...(oLayer.fixes && { fixes: oLayer.fixes.map((oFix) => ({ ...oFix, picture: rename(oFix.picture) })) }) }
   if (oLayer.kind === 'sticker') return { ...oLayer, picture: rename(oLayer.picture), cut: rename(oLayer.cut) }
   if (oLayer.kind !== 'text') return oLayer
   const renamed = (oFill: Fill): Fill => (oFill.kind === 'picture' ? { ...oFill, picture: rename(oFill.picture) } : oFill)

@@ -102,7 +102,7 @@ export class Deck {
         if (iRun !== this.iRun) return
         const fTime = aTimes[iShown]
         // What is edited while it runs is seen at once
-        const show = (): void => this.oPreview.value?.showFrame(seenAt(this.oSession.whole.value, fTime), mFrames)
+        const show = (): void => this.oPreview.value?.showFrame(seenAt(this.oSession.whole.value, fTime, true), mFrames)
         if (!iShown) {
           show()
           fStart = oMixer ? oMixer.soon() : now()

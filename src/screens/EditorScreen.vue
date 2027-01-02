@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, markRaw, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import AdjustPanel from '../editor/AdjustPanel.vue'
+import CuePanel from '../editor/CuePanel.vue'
 import CropPanel from '../editor/CropPanel.vue'
 import CropStage from '../editor/CropStage.vue'
 import CurveBox from '../editor/CurveBox.vue'
@@ -13,7 +14,9 @@ import ErasePanel from '../editor/ErasePanel.vue'
 import ExportSheet from '../editor/ExportSheet.vue'
 import FilmBar from '../editor/FilmBar.vue'
 import FilmPanel from '../editor/FilmPanel.vue'
-import { addOver } from '../editor/filming'
+import { addOver, endFollow, followIt } from '../editor/filming'
+import FollowPanel from '../editor/FollowPanel.vue'
+import FollowStage from '../editor/FollowStage.vue'
 import FilterPanel from '../editor/FilterPanel.vue'
 import LayerPanel from '../editor/LayerPanel.vue'
 import LayerStack from '../editor/LayerStack.vue'
@@ -65,6 +68,10 @@ function choose(sTool: ToolId): void {
   // Going to something else says yes to the crop: it can be undone, and losing it could not
   if (oDesk.crop) endCrop(true)
   if (oDesk.cut) void endCut(true)
+  if (oDesk.follow) {
+    if (oDesk.follow.doing.value) return say('Espera a que termine, o cancélalo')
+    endFollow(oDesk)
+  }
   // Touching the one that is open closes it, and only the photo is left
   if (bSame) {
     oDesk.open = oDesk.apart = false
@@ -212,8 +219,8 @@ function dropFiles(oEvent: DragEvent): void {
 const undo = (): void => (oDesk.cut ? oDesk.cut.step(-1) : void (oSession.undo() ?? say('No hay nada que deshacer')))
 const redo = (): void => (oDesk.cut ? oDesk.cut.step(1) : void (oSession.redo() ?? say('No hay nada que rehacer')))
 /** While something is being cut out, the way back is the one of the cut. */
-const canUndo = computed(() => (oDesk.cut ? oDesk.cut.canUndo.value && !oDesk.cut.busy.value : oSession.canUndo.value && !oDesk.crop))
-const canRedo = computed(() => (oDesk.cut ? oDesk.cut.canRedo.value && !oDesk.cut.busy.value : oSession.canRedo.value && !oDesk.crop))
+const canUndo = computed(() => (oDesk.cut ? oDesk.cut.canUndo.value && !oDesk.cut.busy.value : oSession.canUndo.value && !oDesk.crop && !oDesk.follow))
+const canRedo = computed(() => (oDesk.cut ? oDesk.cut.canRedo.value && !oDesk.cut.busy.value : oSession.canRedo.value && !oDesk.crop && !oDesk.follow))
 let bLeaving = false
 async function leave(): Promise<void> {
   if (bLeaving) return
@@ -241,7 +248,7 @@ function key(oEvent: KeyboardEvent): void {
     else if (sKey === 'escape') run(() => endCrop(false))
     return
   }
-  if (oDeck && !bCommand && !oDesk.cut) {
+  if (oDeck && !bCommand && !oDesk.cut && !oDesk.follow) {
     const oTarget = oEvent.target as HTMLElement
     if (sKey === ' ' && !oTarget.closest('button, input, label')) return run(() => oDeck.toggle())
     const { value: oWhole } = oSession.whole
@@ -325,6 +332,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   oDeck?.close()
   oDesk.cut?.dispose()
+  endFollow(oDesk)
   oSession.snap = null
   oWide.removeEventListener('change', measure)
   removeEventListener('keydown', key)
@@ -340,7 +348,7 @@ onBeforeUnmount(() => {
   <main class="editor" :class="{ bare: !oDesk.open, writing: oDesk.writing, filming: bFilm }" :style="oRoom" @dragover.prevent="bDropping = true" @dragleave.self="bDropping = false" @drop.prevent="dropFiles">
     <header>
       <IconButton icon="back" label="Guardar y volver al menú" @click="leave" />
-      <p class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</p>
+      <h1 class="title"><b>{{ oSession.name.value }}</b> {{ oSession.doc.value.w }} × {{ oSession.doc.value.h }}</h1>
       <IconButton icon="undo" label="Deshacer" :disabled="!canUndo" @click="undo" />
       <IconButton icon="redo" label="Rehacer" :disabled="!canRedo" @click="redo" />
       <IconButton icon="compare" label="Mantén pulsado para ver el original" :on="bOriginal" @pointerdown="bOriginal = true" @pointerup="bOriginal = false" @pointerleave="bOriginal = false" @pointercancel="bOriginal = false" @contextmenu.prevent />
@@ -352,6 +360,7 @@ onBeforeUnmount(() => {
     <Stage :key="iLife" ref="stage" :original="bOriginal" :running="oDeck?.playing.value" @lost="iLife++" @pointerdown.capture="oDeck?.stop()">
       <CropStage v-if="oDesk.crop && oPreview" />
       <CutStage v-else-if="oDesk.cut" />
+      <FollowStage v-else-if="oDesk.follow" />
       <LayerStack v-else-if="oDesk.apart && oPreview" />
       <CurveBox v-else-if="oDesk.open && oDesk.adjustView === 'curve' && (oDesk.tool === 'adjust' || oDesk.wide) && !bOriginal" />
       <button v-if="oDesk.open && oDesk.tool === 'layers' && !oDesk.wide && oSession.doc.value.layers.length > 1 && !bOriginal" type="button" class="pull" :aria-pressed="oDesk.apart" @pointerdown.stop @click.stop="oDesk.apart = !oDesk.apart"><Icon name="apart" :size="19" />Despiece</button>
@@ -364,19 +373,21 @@ onBeforeUnmount(() => {
     <Writer />
 
     <template v-if="oDeck">
-      <FilmBar v-show="!oDesk.writing || oDesk.wide" />
-      <Timeline v-if="oDesk.wide" class="long" />
-      <Timeline v-else-if="(!oDesk.open || oDesk.tool !== 'film') && !oDesk.writing && !oDesk.cut" slim class="slim" />
+      <FilmBar v-show="(!oDesk.writing || oDesk.wide) && !oDesk.follow" />
+      <Timeline v-if="oDesk.wide" v-show="!oDesk.follow" class="long" />
+      <Timeline v-else-if="(!oDesk.open || oDesk.tool !== 'film') && !oDesk.writing && !oDesk.cut && !oDesk.follow" slim class="slim" />
     </template>
 
     <div v-show="oDesk.open && (!oDesk.writing || oDesk.wide)" class="panel">
       <CropPanel v-if="oDesk.crop" @done="endCrop" />
       <CutPanel v-else-if="oDesk.cut" @done="endCut" />
+      <FollowPanel v-else-if="oDesk.follow" @done="endFollow(oDesk)" @follow="(iSide) => followIt(oSession, oDesk, iSide)" />
       <FilmPanel v-else-if="oDesk.tool === 'film'" @tool="choose" />
       <TunePanel v-else-if="oDesk.tool === 'tunes'" />
       <PagePanel v-else-if="oDesk.tool === 'page'" />
       <CollagePanel v-else-if="oDesk.tool === 'grid'" />
       <FilterPanel v-else-if="oDesk.tool === 'filters'" />
+      <CuePanel v-else-if="oDesk.tool === 'text' && oDesk.cues.open && oDeck" />
       <TextPanel v-else-if="oDesk.tool === 'text'" />
       <DrawPanel v-else-if="oDesk.tool === 'draw'" />
       <ErasePanel v-else-if="oDesk.tool === 'erase'" />
@@ -386,7 +397,7 @@ onBeforeUnmount(() => {
         <h2><Icon name="locked" :size="17" />{{ oTool.name }}</h2>
         <p>{{ oTool.later }}</p>
       </section>
-      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop && !oDesk.cut" @photos="addPhotos" @tool="choose" />
+      <LayerPanel v-if="(oDesk.wide || oDesk.tool === 'layers') && !oDesk.crop && !oDesk.cut && !oDesk.follow" @photos="addPhotos" @tool="choose" />
     </div>
 
     <nav v-show="!oDesk.writing || oDesk.wide" aria-label="Herramientas">
@@ -402,7 +413,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .editor { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--ground); color: var(--ink); line-height: 1.25; overflow: hidden; }
 header { display: flex; align-items: center; gap: 2px; flex: none; height: 52px; padding: 0 12px 0 6px; }
-.title { display: none; }
+/* On a phone it is only for whoever hears it */
+.title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .export { position: relative; margin-left: auto; height: 40px; padding: 0 18px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); font-size: 0.9375rem; font-weight: 700; }
 .export::after { content: ''; position: absolute; inset: -6px 0; }
 .unsaved { flex: none; padding: 8px var(--edge); background: #5a1f1b; font-size: var(--t-small); }
@@ -449,7 +461,7 @@ nav [aria-pressed='true'] span { font-weight: 700; }
   .editor { display: grid; grid-template: auto auto minmax(0, 1fr) / 88px minmax(0, 1fr) 360px; }
   .bare { grid-template-columns: 88px minmax(0, 1fr) 0; }
   header { grid-column: 1 / -1; height: 56px; gap: 4px; padding: 0 16px 0 10px; border-bottom: 1px solid var(--line); }
-  .title { display: block; margin: 0 auto 0 4px; color: var(--ink-soft); font-size: var(--t-small); }
+  .title { position: static; width: auto; height: auto; clip-path: none; margin: 0 auto 0 4px; font-weight: 400; color: var(--ink-soft); font-size: var(--t-small); }
   .title b { margin-right: 8px; color: var(--ink); font-size: var(--t-body); font-weight: 700; }
   .export { margin-left: 12px; }
   .unsaved { grid-column: 1 / -1; }

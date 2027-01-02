@@ -36,6 +36,7 @@ GitHub Actions no publica si falla alguna de estas pruebas:
 - `scripts/collage.py`: y el de una persona con un collage.
 - `scripts/movie.py`: y con vídeos dentro: lo que se ve, lo que se oye y lo que sale.
 - `scripts/film.py`: el editor de vídeo de principio a fin: lo que se monta con el dedo es lo que sale en el MP4.
+- `scripts/follow.py`: seguir algo en un vídeo, dejarlo solo y que la cámara vaya detrás.
 - `scripts/ai.py`: las pruebas de inteligencia artificial, sin conexión: entiende, sigue, y lo que se pega en un chat no cuenta nada.
 - `scripts/access.py`: nombres, contraste y orden en todas las herramientas, y que ningún panel mueva la foto.
 

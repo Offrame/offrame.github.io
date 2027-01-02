@@ -2,6 +2,7 @@
    by hand: iOS may close the page at any moment without asking. */
 
 import { computed, ref, shallowRef } from 'vue'
+import { cueChanged, spread } from '../film/cues'
 import { lastInstant, seenAt, slotAt, weave } from '../film/strip'
 import { groupOf } from './groups'
 import { History, type PackedHistory } from './history'
@@ -50,6 +51,8 @@ export class Session {
   /** Gives the small picture of the list. Whoever draws the project provides it. */
   snap: (() => string) | null = null
   private oHistory: History
+  /** The subtitle that is being changed, and how that change is called: the others will look like it. */
+  private oCue: { id: string; label: string; join: string } | null = null
   private sThumb: string
   private iTimer = 0
   private iTries = 0
@@ -111,7 +114,12 @@ export class Session {
   edit(oDoc: Doc, sLabel: string, sJoin = ''): void {
     if (oDoc === this.doc.value) return
     const { value: oWhole } = this.whole
-    this.editWhole(oWhole.film ? weave(oWhole, this.doc.value, oDoc, this.time.value) : oDoc, sLabel, sJoin)
+    if (!oWhole.film) return this.editWhole(oDoc, sLabel, sJoin)
+    const oNew = weave(oWhole, this.doc.value, oDoc, this.time.value)
+    const sCue = cueChanged(oWhole, oNew)
+    this.editWhole(sCue && !sJoin ? spread(oNew, sCue) : oNew, sLabel, sJoin)
+    // While a finger goes on changing it, the others wait: there may be hundreds
+    this.oCue = sCue && sJoin ? { id: sCue, label: sLabel, join: sJoin } : null
   }
   /** For what has to do with time. */
   editWhole(oDoc: Doc, sLabel: string, sJoin = ''): void {
@@ -139,9 +147,13 @@ export class Session {
     if (!bSame) this.doc.value = oSeen
   }
   settle(): void {
+    const { oCue } = this
+    this.oCue = null
+    if (oCue) this.editWhole(spread(this.whole.value, oCue.id), oCue.label, oCue.join)
     this.oHistory.settle()
   }
   undo(): string | null {
+    this.oCue = null
     return this.step(this.oHistory.undo())
   }
   redo(): string | null {

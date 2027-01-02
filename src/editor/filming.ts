@@ -5,11 +5,12 @@ import { isMeasured, mendOf } from '../film/mend'
 import { addTune, cutNear, holdAt, insertPieces, isPiece, layOver, piecesOf, slotAt, slotsOf, sourceAt, spanOf, swapPiece, turnAhead, turnBack } from '../film/strip'
 import { bringAll, named } from '../project/bring'
 import { keepClip, openClip, takeSound } from '../project/clips'
-import { changeLayer, findLayer, newId, type PhotoLayer } from '../project/model'
+import { aspectOf, changeLayer, findLayer, newId, type PhotoLayer } from '../project/model'
 import { takePhoto } from '../project/photos'
 import type { Session } from '../project/session'
 import { meanwhile, opening, say, sayError, waiting } from '../ui/notice'
 import type { Desk } from './desk'
+import { markRaw } from 'vue'
 
 const NO_ROOM = '¿Queda sitio en el dispositivo?'
 async function bring(oSession: Session, aFiles: File[]) {
@@ -71,7 +72,7 @@ export const holdNow = (oSession: Session, oDeck: Deck): Promise<void> => oSessi
     let oStill = { picture: sPicture, ratio: fRatio }
     if (oClip) {
       const { pictureAt } = await import('../movie/clips')
-      const oBlob = await meanwhile('Capturando el momento…', pictureAt(openClip(oClip), sourceAt(oTake, fTime - fFrom), MOST_STILL, (fStamp) => mendOf(oSlot.piece, fStamp)))
+      const oBlob = await meanwhile('Capturando el momento…', pictureAt(openClip(oClip), sourceAt(oTake, fTime - fFrom), MOST_STILL, (fStamp) => mendOf(oSlot.piece, fStamp, aspectOf(oSession.whole.value))))
       const oPhoto = await takePhoto(new File([oBlob], 'momento.jpg', { type: 'image/jpeg' }), newId(), oSession.id, false)
       oPhoto.kept.catch(() => say(`No se ha podido guardar la foto. ${NO_ROOM}`, true))
       oStill = { picture: oPhoto.id, ratio: oPhoto.note.w / oPhoto.note.h }
@@ -164,5 +165,67 @@ export const makeBetter = (oSession: Session, sId: string): Promise<boolean> => 
   } catch (oError) {
     sayError(oError)
     return false
+  }
+})())
+
+/** What can be done with something that has been followed: leaving it alone, or going after it. */
+export type Purpose = 'alone' | 'near'
+const NEAR = 60
+const withPurpose = (sPurpose: Purpose): { alone?: boolean; near?: number } => (sPurpose === 'alone' ? { alone: true } : { near: NEAR })
+/** It has to be pointed at first, unless it already has been. */
+export async function startFollow(oSession: Session, oDesk: Desk, oDeck: Deck, sId: string, sPurpose: Purpose, bAgain = false): Promise<void> {
+  oDeck.stop()
+  const oLayer = filmedIn(oSession, sId)
+  if (!oLayer) return
+  if (oLayer.figure && !bAgain) {
+    const bHas = sPurpose === 'alone' ? oLayer.figure.alone : oLayer.figure.near !== undefined
+    if (!bHas) oSession.editWhole(changeLayer(oSession.whole.value, sId, { figure: { ...oLayer.figure, ...withPurpose(sPurpose) } }), sPurpose === 'alone' ? 'Quitar el fondo' : 'Seguir')
+    oDesk.film.view = 'figure'
+    return
+  }
+  const { clip: oClip, take: oTake } = oLayer
+  const fAt = Math.max(oTake.from, Math.min(oTake.to, sourceAt(oTake, oSession.time.value - spanOf(oSession.whole.value, oLayer).from)))
+  const oWait = waiting()
+  try {
+    oWait.tell('Preparando…')
+    const { Following } = await import('../film/following')
+    const oFollow = await oSession.during(Following.open(sId, openClip(oClip), oClip.seconds, { from: oTake.from, to: oTake.to, at: fAt }, (sWhat, fDone) => oWait.tell(`${sWhat}…${fDone === undefined ? '' : ` ${Math.round(fDone * 100)} %`}`)))
+    // Meanwhile, something else may have been begun
+    if (!filmedIn(oSession, sId) || !oDesk.open || oDesk.tool !== 'film') return oFollow.close()
+    oDesk.follow = markRaw(oFollow)
+    oDesk.film.purpose = sPurpose
+  } catch (oError) {
+    sayError(oError)
+  } finally {
+    oWait.end()
+  }
+}
+export function endFollow(oDesk: Desk): void {
+  const { follow: oFollow } = oDesk
+  oDesk.follow = null
+  oFollow?.close()
+}
+/** It is followed from first to last, and what is asked of it is done. */
+export const followIt = (oSession: Session, oDesk: Desk, iSide: number): Promise<void> => oSession.during((async () => {
+  const { follow: oFollow, film: { purpose: sPurpose } } = oDesk
+  if (!oFollow) return
+  const oAwake = await navigator.wakeLock?.request('screen').catch(() => null)
+  try {
+    const { blob: oBlob, track: aTrack, from: fFrom } = await oFollow.follow(iSide)
+    const { clip: oClip, kept: oKept } = await keepClip(oBlob, oSession.id)
+    oKept.catch(() => say(`No se ha podido guardar lo que se ha seguido. ${NO_ROOM}`, true))
+    if (oDesk.follow !== oFollow) return
+    endFollow(oDesk)
+    const oNow = filmedIn(oSession, oFollow.id)
+    if (!oNow) return
+    oSession.editWhole(changeLayer(oSession.whole.value, oFollow.id, { figure: { clip: oClip, from: fFrom, track: aTrack, ...withPurpose(sPurpose) } }), sPurpose === 'alone' ? 'Quitar el fondo' : 'Seguir')
+    oSession.selected.value = oFollow.id
+    oDesk.film.view = 'figure'
+  } catch (oError) {
+    if (oDesk.follow !== oFollow || oFollow.stop.signal.aborted) return
+    endFollow(oDesk)
+    sayError(oError)
+  } finally {
+    void oAwake?.release()
   }
 })())

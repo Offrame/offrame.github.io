@@ -3,6 +3,8 @@
 
 import type { Mend } from '../engine/renderer'
 import type { Layer, PhotoLayer, Shake, Take } from '../project/model'
+import { after, chaseAt } from './figure'
+import { isPiece } from './strip'
 import { moveAt, steadied, type Steadied } from './steady'
 
 const MOST_KNOWN = 6
@@ -17,11 +19,17 @@ function steadyOf(oShake: Shake, fStrength: number, fRatio: number): Steadied {
   if (mKnown.size > MOST_KNOWN) mKnown.delete(mKnown.keys().next().value!)
   return oSteady
 }
-/** What has to be done to the frame of a layer that was recorded at that instant of its video. */
-export function mendOf(oLayer: Layer | undefined, fStamp: number): Mend | undefined {
+/** What has to be done to the frame of a layer that was recorded at that instant of its video, on a page of that shape. */
+export function mendOf(oLayer: Layer | undefined, fStamp: number, fAspect: number): Mend | undefined {
   if (oLayer?.kind !== 'photo' || !oLayer.take) return undefined
-  const { take: { steady: fSteady, calm: fCalm }, shake: oShake, ratio: fRatio } = oLayer
-  const aMove = fSteady && oShake ? moveAt(steadyOf(oShake, fSteady, fRatio), fStamp) : undefined
+  const { take: { steady: fSteady, calm: fCalm }, shake: oShake, figure: oFigure, ratio: fRatio, place: { w: fWide, turn: fTurn } } = oLayer
+  let aMove = fSteady && oShake ? moveAt(steadyOf(oShake, fSteady, fRatio), fStamp) : undefined
+  if (oFigure?.near !== undefined) {
+    // How much of it is on the page, for one that is in its middle and has not been turned
+    const aShown: [number, number] = isPiece(oLayer) && !fTurn ? [Math.min(1, 1 / fWide), Math.min(1, fRatio / (fWide * fAspect))] : [1, 1]
+    const aChase = chaseAt(oFigure, fStamp, fRatio, aShown, aMove)
+    aMove = aMove ? after(aMove, aChase) : aChase
+  }
   return aMove || fCalm ? { move: aMove, calm: (fCalm ?? 0) / 100 } : undefined
 }
 /** How much of each side is lost for the edges not to be seen, from 0 to 1. */

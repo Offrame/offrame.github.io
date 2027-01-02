@@ -4,6 +4,7 @@ import type { VideoSample } from 'mediabunny'
 import { MovingClip } from '../movie/clips'
 import { openClip } from '../project/clips'
 import { isMoving, type Clip, type Doc, type Take } from '../project/model'
+import { SHAPE } from './shape'
 import { RATE, sourceAt, spanOf } from './strip'
 
 /** Something that moves, and when it is seen. */
@@ -14,10 +15,17 @@ export interface Shot {
   from: number
   to: number
 }
-export const shotsOf = (oDoc: Doc): Shot[] => oDoc.layers.flatMap((oLayer) => (isMoving(oLayer) && oLayer.take && !oLayer.hidden ? [{ id: oLayer.id, clip: oLayer.clip, take: oLayer.take, ...spanOf(oDoc, oLayer) }] : []))
+/** Past the very instant at which each of its frames begins, so that it is never the one before. */
+const PAST = 0.012
+export const shotsOf = (oDoc: Doc): Shot[] => oDoc.layers.flatMap((oLayer): Shot[] => {
+  if (!isMoving(oLayer) || !oLayer.take || oLayer.hidden) return []
+  const { id: sId, clip: oClip, take: oTake, figure: oFigure } = oLayer
+  const oSpan = spanOf(oDoc, oLayer)
+  return [{ id: sId, clip: oClip, take: oTake, ...oSpan }, ...(oFigure?.alone ? [{ id: sId + SHAPE, clip: oFigure.clip, take: { ...oTake, from: oTake.from - oFigure.from + PAST }, ...oSpan }] : [])]
+})
 /** Whether what is done to each of those frames is the same. */
 export function isSameMend(oOne: Doc, oOther: Doc): boolean {
-  const mendsOf = (oDoc: Doc) => oDoc.layers.flatMap((oLayer) => (oLayer.kind === 'photo' && oLayer.clip && oLayer.take ? [oLayer.take.steady, oLayer.take.calm, oLayer.shake] : []))
+  const mendsOf = (oDoc: Doc) => oDoc.layers.flatMap((oLayer) => (oLayer.kind === 'photo' && oLayer.clip && oLayer.take ? [oLayer.take.steady, oLayer.take.calm, oLayer.shake, oLayer.figure?.near, oLayer.figure?.track] : []))
   const [aOne, aOther] = [mendsOf(oOne), mendsOf(oOther)]
   return aOne.length === aOther.length && aOne.every((oWhat, i) => oWhat === aOther[i])
 }
@@ -40,7 +48,7 @@ class Stream {
   constructor(oShot: Shot, aTimes: number[]) {
     this.oNext = (async () => {
       this.oClip = await MovingClip.open(openClip(oShot.clip), oShot.clip.seconds)
-      this.oFrames = this.oClip.frames(aTimes.map((fTime) => sourceAt(oShot.take, fTime - oShot.from)))
+      this.oFrames = this.oClip.frames(aTimes.map((fTime) => Math.max(0, Math.min(oShot.clip.seconds - HAIR, sourceAt(oShot.take, fTime - oShot.from)))))
       return (await this.oFrames.next()).value ?? null
     })()
     // Whoever asks for it will know; until then, nobody is listening

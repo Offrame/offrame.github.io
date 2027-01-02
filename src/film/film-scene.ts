@@ -7,7 +7,9 @@ import { maskedIn, pictureIn, reelFor } from '../movie/scene'
 import type { Size } from '../movie/pace'
 import { aspectOf, isMoving, type Doc, type Layer } from '../project/model'
 import { sourcesOf, type DocSource } from '../project/sources'
+import type { TextBody } from '../text/style'
 import { framesOf } from './feed'
+import { SHAPE } from './shape'
 import { pileUp, type PageOf } from './joins'
 import { mendOf } from './mend'
 import { isPiece, seenAt, spanOf } from './strip'
@@ -15,6 +17,8 @@ import { isPiece, seenAt, spanOf } from './strip'
 interface Held {
   drawn: Drawn
   reel?: Reel
+  /** What a text says and how, which in a subtitle changes with each word. */
+  text?: TextBody
   /** When it is no longer needed. */
   until: number
 }
@@ -51,12 +55,21 @@ export class FilmScene {
   private async ready(aSources: DocSource[], fTime: number): Promise<void> {
     for (const oSource of aSources) {
       const { layer: oLayer } = oSource
-      if (!oLayer || this.mHeld.has(oLayer.id)) continue
+      if (!oLayer) continue
+      const oText = oLayer.kind === 'text' ? oLayer.text : undefined
+      const oHeld = this.mHeld.get(oLayer.id)
+      if (oHeld) {
+        if (oHeld.text === oText) continue
+        this.oRenderer.forget(oHeld.drawn.texture)
+        oHeld.text = oText
+        await pictureIn(this.oRenderer, oHeld.drawn, oSource, this.oSize, growthOf(oLayer))
+        continue
+      }
       this.oStop?.throwIfAborted()
       const oOwn = this.oDoc.layers.find(({ id: sId }) => sId === oLayer.id)!
       const oDrawn = maskedIn(this.oRenderer, oSource, this.oSize)
       if (!isMoving(oLayer)) await pictureIn(this.oRenderer, oDrawn, oSource, this.oSize, growthOf(oLayer))
-      this.mHeld.set(oLayer.id, { drawn: oDrawn, until: spanOf(this.oDoc, oOwn).to })
+      this.mHeld.set(oLayer.id, { drawn: oDrawn, text: oText, until: spanOf(this.oDoc, oOwn).to })
     }
     for (const [sId, oHeld] of this.mHeld)
       if (oHeld.until < fTime - 0.5) {
@@ -72,16 +85,16 @@ export class FilmScene {
     }
     this.oRenderer.forget(oMask?.texture)
   }
-  private film(sId: string, oFrame: VideoSample, fReach: number): void {
+  private film(sId: string, oFrame: VideoSample, fReach: number, oShape?: VideoSample): void {
     const oHeld = this.mHeld.get(sId)!
+    const oOwn = this.oDoc.layers.find((oLayer) => oLayer.id === sId)!
     if (!oHeld.reel) {
-      const oOwn = this.oDoc.layers.find((oLayer) => oLayer.id === sId)!
       const fWide = oHeld.drawn.look.box.w * growthOf(oOwn)
       // In a change from one piece to another it is seen larger for a moment, and behind itself it covers the page
       oHeld.reel = reelFor(this.oRenderer, { w: oFrame.displayWidth, h: oFrame.displayHeight }, Math.ceil(Math.max(fWide, 1) * this.oSize.w), fReach > 0, this.oRaw)
       oHeld.drawn.texture = oHeld.reel.texture
     }
-    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach, mendOf(this.oDoc.layers.find((oLayer) => oLayer.id === sId), oFrame.timestamp))
+    this.oRenderer.film(oHeld.reel, oFrame.toCanvasImageSource() as TexImageSource, oFrame.rotation / 90, oFrame.flip, fReach, { ...mendOf(oOwn, oFrame.timestamp, aspectOf(this.oDoc)), shape: oShape?.toCanvasImageSource() as TexImageSource | undefined })
     oHeld.drawn.around = oHeld.reel.around
   }
   private paint(oSeen: Doc, aSources: DocSource[], mFrames: Map<string, VideoSample>): void {
@@ -91,7 +104,7 @@ export class FilmScene {
       if (!oLayer) continue
       const oHeld = this.mHeld.get(oLayer.id)!
       const oFrame = mFrames.get(oLayer.id)
-      if (oFrame) this.film(oLayer.id, oFrame, reachAround(oLook))
+      if (oFrame) this.film(oLayer.id, oFrame, reachAround(oLook), mFrames.get(oLayer.id + SHAPE))
       if (oLayer.kind !== 'adjust' && !oHeld.drawn.texture) continue
       const oDrawn = { ...oHeld.drawn, look: oLook, faded: oFaded }
       if (isPiece(oLayer)) aPages.push({ drawn: oDrawn, ratio: oLayer.ratio })
@@ -107,7 +120,7 @@ export class FilmScene {
     let i = 0
     for await (const mFrames of framesOf(this.oDoc, aTimes)) {
       const fTime = aTimes[i++]
-      const oSeen = seenAt(this.oDoc, fTime)
+      const oSeen = seenAt(this.oDoc, fTime, true)
       const aSources = sourcesOf(oSeen)
       await this.ready(aSources, fTime)
       yield () => this.paint(oSeen, aSources, mFrames)

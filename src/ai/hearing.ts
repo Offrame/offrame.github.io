@@ -41,6 +41,7 @@ export interface Line {
   to: number
   text: string
   who?: number
+  words: Word[]
 }
 const lengthOf = (aWords: Word[]): number => aWords.reduce((iSum, { text: sText }) => iSum + sText.length + 1, -1)
 /** What is read at once: it changes with a pause, when someone else talks, or when it no longer fits. */
@@ -68,7 +69,7 @@ export function toLines(aSaid: Said[]): Line[] {
     const fEnd = aWords.at(-1)!.to
     const fNext = aLines[i + 1]?.[0].from ?? Infinity
     // It stays for a moment, and if the next one comes soon there is no blink between them
-    return { from: aWords[0].from, to: fNext - fEnd < PAUSE ? fNext : fEnd + 0.25, text: aWords.map(({ text: sText }) => sText).join(' '), ...(aWords[0].who !== undefined && { who: aWords[0].who }) }
+    return { from: aWords[0].from, to: fNext - fEnd < PAUSE ? fNext : fEnd + 0.25, text: aWords.map(({ text: sText }) => sText).join(' '), words: aWords, ...(aWords[0].who !== undefined && { who: aWords[0].who }) }
   })
 }
 export const lineAt = (aLines: Line[], fTime: number): Line | undefined => aLines.find(({ from: fFrom, to: fTo }) => fTime >= fFrom && fTime < fTo)

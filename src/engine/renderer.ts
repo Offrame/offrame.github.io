@@ -3,7 +3,7 @@
 import { inset, spotsOf, type Shape } from '../collage/grid'
 import { widen } from './colour'
 import { BLENDS, CORNERS, follow, intoLayer, ontoDoc, WHOLE, type Blend, type Box, type Spot, type Stand } from './recipe'
-import { BLUR, CALM, COPY, LAYER, MEASURE, SHOW, SPLIT, STAND, VERTEX } from './shaders'
+import { BLUR, CALM, COPY, CUT, LAYER, MEASURE, SHOW, SPLIT, STAND, VERTEX } from './shaders'
 import { CURVE_STEPS, isSilent, looksAround, SHARP_STEP, type Tone } from './tone'
 
 export type Picture = TexImageSource
@@ -82,6 +82,8 @@ export interface Reel {
   sheets: Sheet[]
   /** For taking its noise away: the frame as it came, and how it was the last time, twice. */
   calm?: Sheet[]
+  /** For cutting something out of it: its shape, and the frame before it is cut. */
+  cut?: { shape: WebGLTexture; whole: Sheet }
 }
 /** What is done to each frame before anything else. */
 export interface Mend {
@@ -89,6 +91,8 @@ export interface Mend {
   move?: [number, number, number, number]
   /** How much of its noise goes away, from 0 to 1. */
   calm?: number
+  /** What is left of it, in shades of grey, as it came with the frame. */
+  shape?: Picture
 }
 const MOST_CORNERS = 8
 /** Longest side of the small copy on which the surroundings are worked out. */
@@ -244,7 +248,7 @@ export class Renderer {
     return { texture: oSheet.texture, raw: oRaw ?? this.blank(0, 0), lent: !!oRaw, sheets: bAround ? [oSheet, this.sheet(w, h)] : [oSheet] }
   }
   /** Changes what a reel shows. The picture comes turned some quarters, and maybe as in a mirror. */
-  film(oReel: Reel, oPicture: Picture, iQuarters = 0, bFlip = false, fReach = 1, { move: aMove = [1, 0, 0, 0], calm: fCalm = 0 }: Mend = {}): void {
+  film(oReel: Reel, oPicture: Picture, iQuarters = 0, bFlip = false, fReach = 1, { move: aMove = [1, 0, 0, 0], calm: fCalm = 0, shape: oShape }: Mend = {}): void {
     const oGl = this.gl
     this.upload(oPicture, oReel.raw, true)
     const [oSheet, oSmall] = oReel.sheets
@@ -254,16 +258,35 @@ export class Renderer {
     oGl.uniform1i(at('uFlip'), bFlip ? 1 : 0)
     oGl.uniform4f(at('uMove'), ...aMove)
     oGl.uniform1f(at('uRatio'), oSheet.w / oSheet.h)
-    if (fCalm) this.calm(oReel, oSheet, fCalm)
+    if (oShape) oReel.cut ??= { shape: this.blank(0, 0), whole: this.sheet(oSheet.w, oSheet.h) }
+    else this.uncut(oReel)
+    const oWhole = oReel.cut?.whole ?? oSheet
+    if (fCalm) this.calm(oReel, oWhole, fCalm)
     else {
       if (oReel.calm) this.drop(oReel.calm.splice(0))
       oReel.calm = undefined
-      this.pass(STAND, oReel.raw, oSheet)
+      this.pass(STAND, oReel.raw, oWhole)
+    }
+    if (oShape && oReel.cut) {
+      this.upload(oShape, oReel.cut.shape)
+      const { program: oCutter, at: of } = this.program(CUT)
+      oGl.useProgram(oCutter)
+      oGl.uniform1i(of('uShape'), 1)
+      oGl.uniform4f(of('uMove'), ...aMove)
+      oGl.uniform1f(of('uRatio'), oSheet.w / oSheet.h)
+      this.hold(1, oReel.cut.shape)
+      this.pass(CUT, oWhole.texture, oSheet)
     }
     if (!oSmall) return
     this.pass(STAND, oReel.raw, oSmall)
     this.forgetAround(oReel.around)
     oReel.around = this.around(oSmall.texture, oSmall.w, oSmall.h, fReach)
+  }
+  private uncut(oReel: Reel): void {
+    if (!oReel.cut) return
+    this.forget(oReel.cut.shape)
+    this.drop([oReel.cut.whole])
+    oReel.cut = undefined
   }
   private calm(oReel: Reel, oSheet: Sheet, fCalm: number): void {
     const oGl = this.gl
@@ -294,6 +317,7 @@ export class Renderer {
   forgetReel(oReel: Reel): void {
     this.forgetAround(oReel.around)
     if (!oReel.lent) this.forget(oReel.raw)
+    this.uncut(oReel)
     this.drop([...oReel.sheets, ...(oReel.calm ?? [])])
   }
 

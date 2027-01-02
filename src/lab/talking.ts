@@ -2,6 +2,7 @@
 
 import { countWords, lineAt, soundOf, toLines, type Line } from '../ai/hearing'
 import { Room } from '../ai/room'
+import { INKS } from '../film/cues'
 import { take } from '../ai/shelf'
 import type { Said, Told } from '../box/talk'
 import { readClip } from '../movie/clips'
@@ -106,8 +107,7 @@ export async function hearAll(aTalks: Talk[], sEar: EarId, onHeard: (oHeard: Hea
   }
 }
 
-/** A colour for each voice. All of them are read well over black. */
-export const INKS = ['#fff', '#ffd84d', '#7fe3ff', '#ff9ed2', '#a6f59a', '#ffb27a']
+export { INKS }
 function write(oPen: OffscreenCanvasRenderingContext2D, oLine: Line | undefined, w: number, h: number): void {
   if (!oLine) return
   const { text: sText, who: iWho = 0 } = oLine

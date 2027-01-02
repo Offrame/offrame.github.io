@@ -60,6 +60,10 @@ with sync_playwright() as p:
                 oTabs.nth(iTab).click()
                 check(f'{sTool}, {oTabs.nth(iTab).inner_text()}')
                 mHeights[f'{sTool}, {oTabs.nth(iTab).inner_text()}'] = round(oPage.locator('.panel').bounding_box()['height'])
+        if sWhat == 'film':
+            oTools.filter(has_text='Texto').click()
+            oPage.get_by_role('button', name='Subtítulos').click()
+            check('Subtítulos')
         oPage.get_by_role('button', name='Exportar', exact=True).click()
         check('Exportar')
         oContext.close()

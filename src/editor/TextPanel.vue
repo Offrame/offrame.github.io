@@ -269,6 +269,7 @@ function setGap(sId: string, fValue: number): void {
     <template v-if="!oText">
       <div class="start">
         <h2>Texto</h2>
+        <button v-if="oSession.whole.value.film" type="button" class="more" @click="oDesk.cues.open = true"><Icon name="words" :size="19" />Subtítulos</button>
         <button type="button" class="add" @click="add(BASE)"><Icon name="plus" :size="18" />Añadir texto</button>
       </div>
       <StyleStrip @pick="wearStyle" />
@@ -277,6 +278,7 @@ function setGap(sId: string, fValue: number): void {
     <template v-else>
       <div ref="views" class="strip tabs">
         <button type="button" class="lead" @click="oDesk.write?.()"><Icon name="write" :size="18" />Escribir</button>
+        <button v-if="oText.cue" type="button" class="lead" @click="oDesk.cues.open = true"><Icon name="words" :size="18" />Todos</button>
         <div role="tablist"><button v-for="oOne in TEXT_VIEWS" :key="oOne.id" type="button" role="tab" :aria-selected="oOne.id === oDesk.textView" @click="oDesk.textView = oOne.id">{{ oOne.name }}</button></div>
       </div>
       <div v-if="bByWords" class="strip words" role="group" aria-label="A qué palabras">
@@ -341,7 +343,8 @@ function setGap(sId: string, fValue: number): void {
 .bare { min-height: 172px; }
 .start { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 14px 0 var(--edge); }
 h2 { font-size: var(--t-body); font-weight: 700; }
-.add { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink); color: #1a1a1a; font-size: 0.9375rem; font-weight: 700; }
+.add, .more { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink); color: #1a1a1a; font-size: 0.9375rem; font-weight: 700; }
+.more { margin: 0 8px 0 auto; padding: 0 13px; background: var(--well); color: var(--ink); font-weight: 600; }
 .words { flex: none; gap: 6px; padding: 0 14px 4px; }
 .words button { flex: none; min-width: 44px; max-width: 150px; height: 38px; padding: 0 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px #4c4c4c; color: #c4c4c4; font-size: 0.875rem; font-weight: 500; }
 .words [aria-pressed='true'] { box-shadow: inset 0 0 0 2px #fff; color: #fff; font-weight: 650; }
